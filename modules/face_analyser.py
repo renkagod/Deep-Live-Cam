@@ -61,6 +61,7 @@ def get_face_analyser() -> Any:
                 det_size = _current_det_size()
                 analyser.prepare(ctx_id=0, det_size=det_size)
                 _optimize_det_model(analyser, providers, det_size)
+                _attach_fast_detector(analyser, providers)
                 # Publish only after prepare()/optimize() complete, so a
                 # lock-free reader can never observe a half-built analyser
                 # (insightface fixes det shape at prepare() time).
@@ -118,6 +119,38 @@ def _optimize_det_model(fa: Any, providers, det_size: tuple) -> None:
     )
 
 
+def _attach_fast_detector(fa: Any, providers) -> None:
+    """On CUDA and TensorRT, detect through FastRetinaFace (normalisation in
+    the graph, only candidates decoded): 5.1 -> ~2 ms per detection."""
+    names = [p[0] if isinstance(p, tuple) else p for p in providers]
+    if not any(n in ("CUDAExecutionProvider", "TensorrtExecutionProvider") for n in names):
+        return
+    try:
+        from modules.fast_detect import FastRetinaFace
+        fa.fast_det = FastRetinaFace(fa.det_model, providers)
+    except Exception as e:
+        print(f"Fast face detection unavailable, using insightface's: {e}")
+
+
+def _detect(fa: Any, frame: Frame, threshold: Any = None) -> tuple:
+    """(boxes with scores, keypoints) of every face scoring at least
+    ``threshold`` (the detector's own threshold by default)."""
+    det = fa.det_model
+    fast = getattr(fa, "fast_det", None)
+    if fast is not None:
+        return fast.detect(frame, det.det_thresh if threshold is None else threshold)
+    if threshold is None:
+        return det.detect(frame, max_num=0, metric="default")
+    # insightface reads det_thresh inside detect(); change it for this call only.
+    with _DET_THRESH_LOCK:
+        saved = det.det_thresh
+        det.det_thresh = threshold
+        try:
+            return det.detect(frame, max_num=0, metric="default")
+        finally:
+            det.det_thresh = saved
+
+
 def _needs_landmark() -> bool:
     """Check whether any active feature requires 106-point landmarks.
 
@@ -144,7 +177,7 @@ def _analyse_faces(frame: Frame) -> list:
     """
     fa = get_face_analyser()
 
-    bboxes, kpss = fa.det_model.detect(frame, max_num=0, metric="default")
+    bboxes, kpss = _detect(fa, frame)
     if bboxes.shape[0] == 0:
         return []
 
@@ -259,18 +292,12 @@ def detect_one_face_fast(frame: Frame, previous: Any = None) -> Any:
     from insightface.app.common import Face
     fa = get_face_analyser()
     det = fa.det_model
+    thresh = det.det_thresh
     if previous is None or getattr(previous, "bbox", None) is None:
-        bboxes, kpss = det.detect(frame, max_num=0, metric='default')
+        bboxes, kpss = _detect(fa, frame)
         strong = np.ones(bboxes.shape[0], dtype=bool)
     else:
-        # det_thresh is read inside detect(); lower it for this call only.
-        with _DET_THRESH_LOCK:
-            thresh = det.det_thresh
-            det.det_thresh = min(thresh, TRACK_THRESH)
-            try:
-                bboxes, kpss = det.detect(frame, max_num=0, metric='default')
-            finally:
-                det.det_thresh = thresh
+        bboxes, kpss = _detect(fa, frame, min(thresh, TRACK_THRESH))
         strong = bboxes[:, 4] >= thresh if bboxes.shape[0] else np.zeros(0, dtype=bool)
     if bboxes.shape[0] == 0:
         return None
@@ -292,8 +319,7 @@ def detect_one_face_fast(frame: Frame, previous: Any = None) -> Any:
 def detect_many_faces_fast(frame: Frame) -> Any:
     """Detection-only multi-face — skips landmark and recognition."""
     from insightface.app.common import Face
-    fa = get_face_analyser()
-    bboxes, kpss = fa.det_model.detect(frame, max_num=0, metric='default')
+    bboxes, kpss = _detect(get_face_analyser(), frame)
     if bboxes.shape[0] == 0:
         return None
     return [Face(bbox=bboxes[i, :4], kps=kpss[i], det_score=bboxes[i, 4])

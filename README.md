@@ -246,7 +246,8 @@ python run.py --execution-provider cuda
 
 On top of the CUDA setup above. TensorRT runs the face detector, the face
 recognizer and the swap model in fp16: the HyperSwap model itself is ~3x
-faster, a whole Live frame ~1.7x (58 -> 100 fps on an RTX 4070, 720p). The first
+faster, a whole Live frame ~1.5x (70 -> 106 fps on an RTX 4070, 720p, default
+settings). The first
 start builds an engine for each model, which takes a few minutes (HyperSwap
 alone about 3); the engines are kept in `models/trt_cache`, so later starts
 take seconds. Changing the swap model or the detection size builds new ones.
