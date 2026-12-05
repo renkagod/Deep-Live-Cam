@@ -297,6 +297,19 @@ def get_face_swapper() -> Any:
     return FACE_SWAPPER
 
 
+def set_swap_model(name: str) -> None:
+    """Switch globals.swap_model and load the new model in a background
+    thread, so the UI doesn't freeze while it loads; the async live swapper
+    only loads the model when it starts, so it also needs this reload."""
+    global FACE_SWAPPER
+    with THREAD_LOCK:
+        if name == modules.globals.swap_model and FACE_SWAPPER is not None:
+            return
+        modules.globals.swap_model = name
+        FACE_SWAPPER = None
+    threading.Thread(target=get_face_swapper, daemon=True).start()
+
+
 def _swap_providers() -> List[Any]:
     providers_config = []
     for p in modules.globals.execution_providers:

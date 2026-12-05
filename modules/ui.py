@@ -88,6 +88,36 @@ import json
 ROOT_HEIGHT = 820
 ROOT_WIDTH = 640
 
+# Swap model / paste mask choices: (globals value, (menu label, description)).
+# The descriptions come from side-by-side tests on webcam clips in three kinds
+# of light (bench/), so they say where each option looks best and what goes
+# wrong with it.
+SWAP_MODELS = [
+    ("hyperswap_1b_256", ("HyperSwap 1B (default)",
+        "Best in monitor light: natural skin and lip colour. In bright room "
+        "light it can leave dark brow-like smudges on the forehead.")),
+    ("hyperswap_1a_256", ("HyperSwap 1A",
+        "Best in bright room light and in the dark: cleanest forehead, least "
+        "flicker. In monitor light the lips get a purple edge and the brows "
+        "and top of the forehead look darker.")),
+    ("hyperswap_1c_256", ("HyperSwap 1C",
+        "Flickers the most of the three HyperSwap models.")),
+    ("inswapper_128", ("inswapper 128 (original)",
+        "The original 128 px model: blurrier, slower and flickers more than "
+        "HyperSwap. Uses the ellipse mask whatever is chosen below.")),
+]
+SWAP_MASKS = [
+    ("both", ("Ellipse + model mask (default)",
+        "Cleanest: the ellipse trims the model's stray smudges, and the "
+        "model's own mask keeps a hand in front of the face visible.")),
+    ("model", ("Model mask",
+        "HyperSwap's own face mask: a hand in front of the face stays a hand, "
+        "but dark brow or hair smudges can show on the forehead.")),
+    ("ellipse", ("Ellipse",
+        "Fixed oval: paints lips over a hand covering the mouth and can carry "
+        "the source's hair onto the forehead.")),
+]
+
 PREVIEW_MAX_HEIGHT = 700
 PREVIEW_MAX_WIDTH = 1200
 PREVIEW_DEFAULT_WIDTH = 640
@@ -199,6 +229,10 @@ QLabel#statusLabel {
     color: #b9b9b9;
     font-size: 10pt;
     font-style: italic;
+}
+QLabel#hintLabel {
+    color: #9a9a9a;
+    font-size: 9pt;
 }
 QLabel#linkLabel {
     color: #6ea8ff;
@@ -337,6 +371,8 @@ def save_switch_states():
         "mouth_mask_size": modules.globals.mouth_mask_size,
         "capture_resolution": list(modules.globals.capture_resolution),
         "det_size": modules.globals.det_size,
+        "swap_model": modules.globals.swap_model,
+        "swap_mask": modules.globals.swap_mask,
     }
     try:
         with open("switch_states.json", "w") as f:
@@ -379,6 +415,10 @@ def load_switch_states():
                 pass
         if state.get("det_size") in (160, 320, 640):
             modules.globals.det_size = int(state["det_size"])
+        if state.get("swap_model") in dict(SWAP_MODELS):
+            modules.globals.swap_model = state["swap_model"]
+        if state.get("swap_mask") in dict(SWAP_MASKS):
+            modules.globals.swap_mask = state["swap_mask"]
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError):
@@ -522,6 +562,9 @@ class MainWindow(QMainWindow):
         # Options grid
         layout.addWidget(self._build_options_card())
 
+        # Swap model and paste mask
+        layout.addWidget(self._build_swap_card())
+
         # Sliders card
         layout.addWidget(self._build_sliders_card())
 
@@ -543,6 +586,12 @@ class MainWindow(QMainWindow):
         footer.setCursor(Qt.CursorShape.PointingHandCursor)
         footer.mousePressEvent = lambda _e: webbrowser.open("https://deeplivecam.net")
         layout.addWidget(footer)
+
+        # The cards need more than ROOT_HEIGHT; at that height they squeeze
+        # and overlap, so open tall enough for them while it fits the screen.
+        screen = self.screen()
+        avail = screen.availableGeometry().height() - 60 if screen else ROOT_HEIGHT
+        self.resize(ROOT_WIDTH, max(ROOT_HEIGHT, min(root.sizeHint().height(), avail)))
 
     # ── image row ────────────────────────────────────────────────────────
 
@@ -665,6 +714,73 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.cb_enhancer, len(items) // 2, 1)
 
         return card
+
+    # ── swap card ────────────────────────────────────────────────────────
+
+    def _build_swap_card(self) -> QGroupBox:
+        from modules.processors.frame.face_swapper import models_dir
+
+        card = QGroupBox(_("Face swap"))
+        grid = QGridLayout(card)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(6)
+
+        def combo(options, current, missing=()):
+            cb = QComboBox()
+            for i, (key, (label, desc)) in enumerate(options):
+                cb.addItem(_(label), key)
+                cb.setItemData(i, _(desc), Qt.ItemDataRole.ToolTipRole)
+                if key in missing:
+                    # A model whose file isn't in models/ would silently fall
+                    # back to inswapper, so it can't be picked.
+                    cb.model().item(i).setEnabled(False)
+                    cb.setItemText(i, _(label) + " — " + _("file not found"))
+            cb.setCurrentIndex(max(cb.findData(current), 0))
+            return cb
+
+        missing = [key for key, _o in SWAP_MODELS if key != "inswapper_128"
+                   and not os.path.exists(os.path.join(models_dir, f"{key}.onnx"))]
+        if modules.globals.swap_model in missing:
+            modules.globals.swap_model = "inswapper_128"
+        grid.addWidget(QLabel(_("Swap model:")), 0, 0)
+        self.cb_swap_model = combo(SWAP_MODELS, modules.globals.swap_model, missing)
+        self.cb_swap_model.currentIndexChanged.connect(self._on_swap_model_change)
+        grid.addWidget(self.cb_swap_model, 0, 1)
+
+        grid.addWidget(QLabel(_("Paste mask:")), 1, 0)
+        self.cb_swap_mask = combo(SWAP_MASKS, modules.globals.swap_mask)
+        self.cb_swap_mask.currentIndexChanged.connect(self._on_swap_mask_change)
+        grid.addWidget(self.cb_swap_mask, 1, 1)
+
+        self._swap_hint = QLabel()
+        self._swap_hint.setObjectName("hintLabel")
+        self._swap_hint.setWordWrap(True)
+        grid.addWidget(self._swap_hint, 2, 0, 1, 2)
+        grid.setColumnStretch(1, 1)
+        self._update_swap_hint()
+        return card
+
+    def _update_swap_hint(self) -> None:
+        model = dict(SWAP_MODELS).get(self.cb_swap_model.currentData())
+        mask = dict(SWAP_MASKS).get(self.cb_swap_mask.currentData())
+        lines = [_(o[1]) for o in (model, mask) if o]
+        self._swap_hint.setText("\n".join(lines))
+        self.cb_swap_model.setToolTip(lines[0] if model else "")
+        self.cb_swap_mask.setToolTip(lines[-1] if mask else "")
+
+    def _on_swap_model_change(self, _idx: int) -> None:
+        from modules.processors.frame.face_swapper import set_swap_model
+
+        name = self.cb_swap_model.currentData()
+        set_swap_model(name)
+        save_switch_states()
+        self._update_swap_hint()
+        update_status(_("Loading swap model:") + f" {name}")
+
+    def _on_swap_mask_change(self, _idx: int) -> None:
+        modules.globals.swap_mask = self.cb_swap_mask.currentData()
+        save_switch_states()
+        self._update_swap_hint()
 
     # ── sliders card ─────────────────────────────────────────────────────
 

@@ -41,5 +41,22 @@
     "Select Camera:": "Выберите камеру:",
     "All mappings cleared!": "Все сопоставления очищены!",
     "Mappings successfully submitted!": "Сопоставления успешно отправлены!",
-    "Source x Target Mapper is already open.": "Сопоставитель Источник-Цель уже открыт."
+    "Source x Target Mapper is already open.": "Сопоставитель Источник-Цель уже открыт.",
+    "Face swap": "Замена лица",
+    "Swap model:": "Модель:",
+    "Paste mask:": "Маска вставки:",
+    "file not found": "нет файла",
+    "Loading swap model:": "Загружается модель:",
+    "HyperSwap 1B (default)": "HyperSwap 1B (по умолчанию)",
+    "inswapper 128 (original)": "inswapper 128 (оригинал)",
+    "Best in monitor light: natural skin and lip colour. In bright room light it can leave dark brow-like smudges on the forehead.": "Лучше всех при свете монитора: естественный цвет кожи и губ. При ярком свете в комнате может оставлять на лбу тёмные пятна, похожие на брови.",
+    "Best in bright room light and in the dark: cleanest forehead, least flicker. In monitor light the lips get a purple edge and the brows and top of the forehead look darker.": "Лучше всех при ярком свете в комнате и в темноте: самый чистый лоб, меньше всего мерцания. При свете монитора край губ уходит в фиолетовый, брови и верх лба темнее.",
+    "Flickers the most of the three HyperSwap models.": "Мерцает сильнее остальных HyperSwap.",
+    "The original 128 px model: blurrier, slower and flickers more than HyperSwap. Uses the ellipse mask whatever is chosen below.": "Исходная модель 128 px: мыльнее, медленнее и мерцает сильнее HyperSwap. Всегда работает с эллипсом, что бы ни было выбрано ниже.",
+    "Ellipse + model mask (default)": "Эллипс + маска модели (по умолчанию)",
+    "Model mask": "Маска модели",
+    "Ellipse": "Эллипс",
+    "Cleanest: the ellipse trims the model's stray smudges, and the model's own mask keeps a hand in front of the face visible.": "Самый чистый вариант: эллипс срезает лишние пятна модели, а маска модели не закрашивает руку перед лицом.",
+    "HyperSwap's own face mask: a hand in front of the face stays a hand, but dark brow or hair smudges can show on the forehead.": "Собственная маска HyperSwap: рука перед лицом остаётся рукой, но на лбу могут проступать тёмные пятна от бровей или волос.",
+    "Fixed oval: paints lips over a hand covering the mouth and can carry the source's hair onto the forehead.": "Фиксированный овал: рисует губы поверх руки у рта и может переносить волосы с фото на лоб."
 }
