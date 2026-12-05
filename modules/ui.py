@@ -1409,7 +1409,7 @@ class _ProcessingWorker(QThread):
                         cached_target_face = None
                         cached_many_faces = detect_many_faces_fast(temp_frame)
                     else:
-                        cached_target_face = detect_one_face_fast(temp_frame)
+                        cached_target_face = detect_one_face_fast(temp_frame, cached_target_face)
                         cached_many_faces = None
                         if modules.globals.live_smoothing:
                             cached_target_face = smoother(cached_target_face, time.perf_counter())

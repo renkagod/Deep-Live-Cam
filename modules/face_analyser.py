@@ -238,18 +238,54 @@ class KeypointSmoother:
         return face
 
 
-def detect_one_face_fast(frame: Frame) -> Any:
+# While a face is being followed in Live, a detection this weak is still taken
+# if it sits where that face was: in the dark, at a distance or with the head
+# tilted the detector's score for a real face drops to 0.3-0.5 (the default
+# threshold is 0.5), and a weak hit right on the tracked face is rarely a
+# false one.
+TRACK_THRESH = 0.3
+_DET_THRESH_LOCK = threading.Lock()
+
+
+def detect_one_face_fast(frame: Frame, previous: Any = None) -> Any:
     """Detection-only — skips landmark and recognition models.
 
     Returns a Face with bbox, kps, det_score (enough for face swap).
     ~10ms vs ~16ms for full get_one_face() at 1080p.
+
+    ``previous`` is the face found in the last detection, if any: then a
+    weaker detection (TRACK_THRESH) within half a face width of it counts too.
     """
     from insightface.app.common import Face
     fa = get_face_analyser()
-    bboxes, kpss = fa.det_model.detect(frame, max_num=0, metric='default')
+    det = fa.det_model
+    if previous is None or getattr(previous, "bbox", None) is None:
+        bboxes, kpss = det.detect(frame, max_num=0, metric='default')
+        strong = np.ones(bboxes.shape[0], dtype=bool)
+    else:
+        # det_thresh is read inside detect(); lower it for this call only.
+        with _DET_THRESH_LOCK:
+            thresh = det.det_thresh
+            det.det_thresh = min(thresh, TRACK_THRESH)
+            try:
+                bboxes, kpss = det.detect(frame, max_num=0, metric='default')
+            finally:
+                det.det_thresh = thresh
+        strong = bboxes[:, 4] >= thresh if bboxes.shape[0] else np.zeros(0, dtype=bool)
     if bboxes.shape[0] == 0:
         return None
-    idx = int(bboxes[:, 0].argmin())
+    if strong.any():
+        cand = np.flatnonzero(strong)
+        idx = int(cand[bboxes[cand, 0].argmin()])
+    else:
+        pb = np.asarray(previous.bbox, dtype=np.float32)
+        width = max(float(pb[2] - pb[0]), 1.0)
+        centres = (bboxes[:, :2] + bboxes[:, 2:4]) / 2
+        near = np.linalg.norm(centres - (pb[:2] + pb[2:4]) / 2, axis=1) < 0.5 * width
+        if not near.any():
+            return None
+        cand = np.flatnonzero(near)
+        idx = int(cand[bboxes[cand, 4].argmax()])
     return Face(bbox=bboxes[idx, :4], kps=kpss[idx], det_score=bboxes[idx, 4])
 
 

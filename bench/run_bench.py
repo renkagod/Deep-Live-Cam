@@ -219,6 +219,7 @@ class Pipeline:
         self.det_interval = 1
         self.fps = 30.0
         self.smoother = None
+        self.no_track = args.no_track
         if args.smooth:
             mc, beta = (float(v) for v in args.smooth.split(","))
             self.smoother = fa.KeypointSmoother(min_cutoff=mc, beta=beta)
@@ -262,7 +263,7 @@ class Pipeline:
             if self.many:
                 self.face, self.faces = None, self.detect_many(frame)
             else:
-                self.face, self.faces = self.detect_one(frame), None
+                self.face, self.faces = self.detect_one(frame, None if self.no_track else self.face), None
                 if self.smoother is not None:
                     self.face = self.smoother(self.face, self.det_count / self.fps)
         targets = self.faces if self.faces else ([self.face] if self.face is not None else [])
@@ -514,6 +515,7 @@ def main() -> None:
     p.add_argument("--det-size", type=int, default=G.DEFAULT_DET_SIZE)
     p.add_argument("--det-interval", type=int, help="detect every N frames (default: as live, from fps)")
     p.add_argument("--smooth", help="One Euro keypoint smoothing 'min_cutoff,beta' (Hz, 1/face width), e.g. 1.0,1.0")
+    p.add_argument("--no-track", action="store_true", help="no low-threshold detection near the last face (as before 2026-12-06)")
     p.add_argument("--many-faces", action="store_true")
     p.add_argument("--mouth-mask", action="store_true")
     p.add_argument("--mouth-mask-size", type=float, default=30.0)
@@ -599,6 +601,7 @@ def main() -> None:
                 "det_size": args.det_size,
                 "det_interval": pipe.det_interval,
                 "smooth": args.smooth,
+                "track": not args.no_track,
                 "many_faces": args.many_faces,
                 "mouth_mask": args.mouth_mask,
                 "poisson": args.poisson,
