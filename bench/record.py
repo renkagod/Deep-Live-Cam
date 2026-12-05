@@ -12,6 +12,7 @@ the only thing that changes between them:
   .venv/Scripts/python bench/record.py monitor     # room dark, monitor only
   .venv/Scripts/python bench/record.py lowlight    # dim lamp / dusk
   .venv/Scripts/python bench/record.py --list      # list cameras
+  .venv/Scripts/python bench/record.py --settings  # camera driver settings (exposure etc.)
 
 Keys: Esc aborts (nothing is kept), Space skips to the next prompt.
 """
@@ -77,10 +78,78 @@ def overlay(frame: np.ndarray, title: str, sub: str, progress: float, rec: bool)
     return out
 
 
-def list_cameras() -> None:
+class Preview:
+    """Preview window on Qt: requirements.txt installs opencv-python-headless,
+    which replaces cv2's own windows (cv2.imshow raises "not implemented")."""
+
+    def __init__(self, title: str) -> None:
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication, QLabel
+
+        self.app = QApplication.instance() or QApplication(sys.argv)
+        self.key: str | None = None
+        self.closed = False
+        preview = self
+
+        class Label(QLabel):
+            def keyPressEvent(self, e):  # noqa: N802 (Qt name)
+                if e.key() == Qt.Key.Key_Escape:
+                    preview.key = "esc"
+                elif e.key() == Qt.Key.Key_Space:
+                    preview.key = "space"
+
+            def closeEvent(self, e):  # noqa: N802
+                preview.closed = True
+                e.accept()
+
+        self.label = Label()
+        self.label.setWindowTitle(title)
+        self.label.show()
+        self.label.raise_()
+        self.label.activateWindow()
+
+    def show(self, bgr: np.ndarray) -> str | None:
+        """Draw a frame, pump Qt events, return 'esc', 'space' or None."""
+        from PySide6.QtGui import QImage, QPixmap
+
+        rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        h, w = rgb.shape[:2]
+        image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
+        self.label.setPixmap(QPixmap.fromImage(image))
+        self.app.processEvents()
+        if self.closed:
+            return "esc"
+        key, self.key = self.key, None
+        return key
+
+    def close(self) -> None:
+        self.label.close()
+        self.app.processEvents()
+
+
+def camera_names() -> list[str]:
     from pygrabber.dshow_graph import FilterGraph
-    for i, name in enumerate(FilterGraph().get_input_devices()):
+    return FilterGraph().get_input_devices()
+
+
+def list_cameras() -> None:
+    for i, name in enumerate(camera_names()):
         print(f"{i}: {name}")
+
+
+def camera_settings(index: int) -> None:
+    """Open the driver's own settings dialog (the one OBS shows under
+    "Configure Video"). Settings live in the driver, so they stay after
+    the dialog closes and apply to every app."""
+    name = camera_names()[index]
+    if shutil.which("ffmpeg"):
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "dshow",
+                        "-show_video_device_dialog", "true", "-i", f"video={name}",
+                        "-frames:v", "1", "-f", "null", "-"])
+        return
+    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+    cap.set(cv2.CAP_PROP_SETTINGS, 1)
+    cap.release()
 
 
 def open_writer(path: Path, w: int, h: int, fps: float):
@@ -107,9 +176,14 @@ def main() -> None:
                    help="clip name, saved as bench/media/<name>.mp4 (e.g. bright, monitor, lowlight)")
     p.add_argument("--out", type=Path, help="explicit output path instead of the name")
     p.add_argument("--list", action="store_true", help="list cameras and exit")
+    p.add_argument("--settings", action="store_true",
+                   help="open the camera driver's settings dialog and exit")
     args = p.parse_args()
     if args.list:
         list_cameras()
+        return
+    if args.settings:
+        camera_settings(args.camera)
         return
     args.out = args.out or MEDIA / f"{args.name}.mp4"
     if args.out.exists():
@@ -125,8 +199,7 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.out.with_suffix(".part.mp4")
-    win = "record (Esc - cancel, Space - next)"
-    cv2.namedWindow(win, cv2.WINDOW_AUTOSIZE)
+    win = Preview("record: Esc - cancel, Space - next prompt")
 
     # Countdown: preview only.
     t_end = time.perf_counter() + COUNTDOWN_S
@@ -135,9 +208,10 @@ def main() -> None:
         if not ok:
             continue
         first = SCRIPT[0][2]
-        cv2.imshow(win, overlay(frame, f"Старт через {left:.0f}…", f"Первым: {first}", 0.0, False))
-        if cv2.waitKey(1) == 27:
+        if win.show(overlay(frame, f"Старт через {left:.0f}…", f"Первым: {first}", 0.0, False)) == "esc":
             cap.release()
+            win.close()
+            print("cancelled")
             return
 
     writer = open_writer(tmp, w, h, fps)
@@ -161,12 +235,11 @@ def main() -> None:
             n_frames += 1
             done = (time.perf_counter() - t_rec) / total_s
             sub = f"{idx + 1}/{len(SCRIPT)} · ещё {dur - elapsed:.0f} с · дальше: {nxt}"
-            cv2.imshow(win, overlay(frame, prompt, sub, min(1.0, done), True))
-            key = cv2.waitKey(1)
-            if key == 27:
+            key = win.show(overlay(frame, prompt, sub, min(1.0, done), True))
+            if key == "esc":
                 aborted = True
                 break
-            if key == 32:
+            if key == "space":
                 break
         segments.append({"name": name, "prompt": prompt, "start_s": round(seg_start, 3),
                          "end_s": round(n_frames / fps, 3)})
@@ -180,7 +253,7 @@ def main() -> None:
     else:
         writer.release()
     cap.release()
-    cv2.destroyAllWindows()
+    win.close()
 
     if aborted:
         tmp.unlink(missing_ok=True)
