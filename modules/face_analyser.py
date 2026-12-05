@@ -2,6 +2,7 @@ import os
 import shutil
 from typing import Any
 import insightface
+import numpy as np
 import threading
 
 import modules.globals
@@ -189,6 +190,53 @@ def get_many_faces(frame: Frame) -> Any:
             return _analyse_faces(frame)
     except IndexError:
         return None
+
+class KeypointSmoother:
+    """One Euro filter on the 5 keypoints of the one face swapped in Live.
+
+    The swap is aligned by these 5 points, so detector jitter of a pixel or
+    two (worse in a noisy dark frame) shakes the whole pasted face. The filter
+    smooths hard while the head is still and follows quickly when it moves.
+    Speeds are in face widths per second, so the same settings hold near and
+    far from the camera.
+    """
+
+    JUMP = 0.5  # restart when the face moves this many face widths at once
+
+    def __init__(self, min_cutoff: float = 1.0, beta: float = 1.0, d_cutoff: float = 1.0) -> None:
+        self.min_cutoff, self.beta, self.d_cutoff = min_cutoff, beta, d_cutoff
+        self.reset()
+
+    def reset(self) -> None:
+        self._x = None
+        self._dx = None
+        self._t = None
+
+    @staticmethod
+    def _alpha(dt: float, cutoff) -> Any:
+        tau = 1.0 / (2.0 * np.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
+    def __call__(self, face: Any, t: float) -> Any:
+        """Smooth ``face.kps`` in place (time ``t`` in seconds) and return it."""
+        if getattr(face, "kps", None) is None or getattr(face, "bbox", None) is None:
+            self.reset()
+            return face
+        x = np.asarray(face.kps, dtype=np.float64)
+        width = max(float(face.bbox[2] - face.bbox[0]), 1.0)
+        if (self._x is None or t <= self._t
+                or np.linalg.norm(x.mean(0) - self._x.mean(0)) > self.JUMP * width):
+            self._x, self._dx, self._t = x, np.zeros_like(x), t
+            return face
+        dt = t - self._t
+        dx = (x - self._x) / dt / width
+        self._dx = self._dx + self._alpha(dt, self.d_cutoff) * (dx - self._dx)
+        cutoff = self.min_cutoff + self.beta * np.abs(self._dx)
+        self._x = self._x + self._alpha(dt, cutoff) * (x - self._x)
+        self._t = t
+        face.kps = self._x.astype(np.float32)
+        return face
+
 
 def detect_one_face_fast(frame: Frame) -> Any:
     """Detection-only — skips landmark and recognition models.

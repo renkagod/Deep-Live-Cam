@@ -45,6 +45,7 @@ camera_input_combobox: Any | None = None # Placeholder for UI element if needed
 webcam_preview_running: bool = False
 show_fps: bool = False
 live_async_swap: bool = False    # Run the swap model off the live loop (see AsyncLiveSwapper)
+live_smoothing: bool = True      # One Euro filter on the face keypoints in Live (KeypointSmoother)
 
 # System Configuration
 max_memory: int | None = None        # Memory limit in GB? (Needs clarification)

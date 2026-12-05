@@ -55,6 +55,7 @@ import modules.globals
 import modules.metadata
 from modules.capturer import get_video_frame, get_video_frame_total
 from modules.face_analyser import (
+    KeypointSmoother,
     add_blank_map,
     detect_many_faces_fast,
     detect_one_face_fast,
@@ -366,6 +367,7 @@ def save_switch_states():
         "fp_ui": modules.globals.fp_ui,
         "show_fps": modules.globals.show_fps,
         "live_async_swap": modules.globals.live_async_swap,
+        "live_smoothing": modules.globals.live_smoothing,
         "mouth_mask": modules.globals.mouth_mask,
         "show_mouth_mask_box": modules.globals.show_mouth_mask_box,
         "mouth_mask_size": modules.globals.mouth_mask_size,
@@ -399,6 +401,7 @@ def load_switch_states():
         modules.globals.fp_ui = state.get("fp_ui", {"face_enhancer": False})
         modules.globals.show_fps = state.get("show_fps", False)
         modules.globals.live_async_swap = state.get("live_async_swap", False)
+        modules.globals.live_smoothing = state.get("live_smoothing", True)
         # Mouth mask always starts disabled (slider at 0) on launch,
         # regardless of the persisted value — enable it explicitly each session.
         modules.globals.mouth_mask_size = 0.0
@@ -958,6 +961,18 @@ class MainWindow(QMainWindow):
         )
         grid.addWidget(self.sw_async_swap, 3, 0, 1, 3)
 
+        # Row 4: keypoint smoothing
+        self.sw_smoothing = _Switch(
+            _("Smooth face tracking"), modules.globals.live_smoothing,
+            _("Steadies the swapped face: detector jitter of a pixel or two "
+              "(worse in the dark) no longer shakes it, while it still follows "
+              "head moves. Turn off if the face seems to trail fast moves."),
+        )
+        self.sw_smoothing.toggled.connect(
+            lambda v: (setattr(modules.globals, "live_smoothing", v), save_switch_states())
+        )
+        grid.addWidget(self.sw_smoothing, 4, 0, 1, 3)
+
         grid.setColumnStretch(1, 1)
         return card
 
@@ -1343,6 +1358,7 @@ class _ProcessingWorker(QThread):
         cached_target_face = None
         cached_many_faces = None
         det_interval = max(1, round(self._fps * 0.08))
+        smoother = KeypointSmoother(min_cutoff=2.0, beta=3.0)
 
         while not self._stop.is_set():
             try:
@@ -1395,6 +1411,10 @@ class _ProcessingWorker(QThread):
                     else:
                         cached_target_face = detect_one_face_fast(temp_frame)
                         cached_many_faces = None
+                        if modules.globals.live_smoothing:
+                            cached_target_face = smoother(cached_target_face, time.perf_counter())
+                        else:
+                            smoother.reset()
 
                 cached_faces = None
                 if cached_many_faces:

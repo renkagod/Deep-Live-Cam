@@ -217,6 +217,11 @@ class Pipeline:
         self.fa, self.fs, self.timer = fa, fs, timer
         self.det_interval_arg = args.det_interval
         self.det_interval = 1
+        self.fps = 30.0
+        self.smoother = None
+        if args.smooth:
+            mc, beta = (float(v) for v in args.smooth.split(","))
+            self.smoother = fa.KeypointSmoother(min_cutoff=mc, beta=beta)
         self.many = args.many_faces
         self.enhancer = None
         if args.enhancer != "none":
@@ -241,8 +246,11 @@ class Pipeline:
     def set_camera_fps(self, fps: float) -> None:
         # Same rule as the live worker: detect about every 80 ms.
         self.det_interval = self.det_interval_arg or max(1, round(fps * 0.08))
+        self.fps = fps
 
     def reset(self) -> None:
+        if self.smoother is not None:
+            self.smoother.reset()
         self.det_count = 0
         self.face = None
         self.faces = None
@@ -255,6 +263,8 @@ class Pipeline:
                 self.face, self.faces = None, self.detect_many(frame)
             else:
                 self.face, self.faces = self.detect_one(frame), None
+                if self.smoother is not None:
+                    self.face = self.smoother(self.face, self.det_count / self.fps)
         targets = self.faces if self.faces else ([self.face] if self.face is not None else [])
         if G.mouth_mask and targets:
             self.landmarks(frame, targets)
@@ -295,6 +305,7 @@ def configure_globals(args) -> None:
     G.det_size = args.det_size
     G.swap_model = args.swap_model
     G.swap_mask = args.swap_mask
+    G.colour_match = args.colour_match == "on"
     G.headless = True
 
 
@@ -502,6 +513,7 @@ def main() -> None:
     p.add_argument("--provider", default="cuda", help="cuda | cpu | tensorrt | dml ...")
     p.add_argument("--det-size", type=int, default=G.DEFAULT_DET_SIZE)
     p.add_argument("--det-interval", type=int, help="detect every N frames (default: as live, from fps)")
+    p.add_argument("--smooth", help="One Euro keypoint smoothing 'min_cutoff,beta' (Hz, 1/face width), e.g. 1.0,1.0")
     p.add_argument("--many-faces", action="store_true")
     p.add_argument("--mouth-mask", action="store_true")
     p.add_argument("--mouth-mask-size", type=float, default=30.0)
@@ -512,6 +524,8 @@ def main() -> None:
                    choices=["inswapper_128", "hyperswap_1a_256", "hyperswap_1b_256", "hyperswap_1c_256"])
     p.add_argument("--swap-mask", default="ellipse", choices=["ellipse", "model", "both"],
                    help="paste mask for HyperSwap: ellipse, the model's own mask, or both")
+    p.add_argument("--colour-match", default="off", choices=["off", "on"],
+                   help="match the swapped face colour to the frame")
     p.add_argument("--enhancer", choices=["none", *ENHANCERS], default="none")
     p.add_argument("--id-every", type=int, default=5, help="identity score every N frames")
     p.add_argument("--skip-speed", action="store_true")
@@ -581,8 +595,10 @@ def main() -> None:
                 "provider": args.provider,
                 "swap_model": args.swap_model,
                 "swap_mask": args.swap_mask,
+                "colour_match": args.colour_match,
                 "det_size": args.det_size,
                 "det_interval": pipe.det_interval,
+                "smooth": args.smooth,
                 "many_faces": args.many_faces,
                 "mouth_mask": args.mouth_mask,
                 "poisson": args.poisson,
