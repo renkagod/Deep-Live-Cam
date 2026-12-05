@@ -49,7 +49,6 @@
     "Loading swap model:": "Загружается модель:",
     "inswapper 128 (original)": "inswapper 128 (оригинал)",
     "Flickers the most of the three HyperSwap models.": "Мерцает сильнее остальных HyperSwap.",
-    "The original 128 px model: blurrier, slower and flickers more than HyperSwap. Uses the ellipse mask whatever is chosen below.": "Исходная модель 128 px: мыльнее, медленнее и мерцает сильнее HyperSwap. Всегда работает с эллипсом, что бы ни было выбрано ниже.",
     "Ellipse + model mask (default)": "Эллипс + маска модели (по умолчанию)",
     "Model mask": "Маска модели",
     "Ellipse": "Эллипс",
@@ -62,12 +61,13 @@
     "Steadies the swapped face: detector jitter of a pixel or two (worse in the dark) no longer shakes it, while it still follows head moves. Turn off if the face seems to trail fast moves.": "Успокаивает лицо: дрожание детектора на пиксель-два (в темноте сильнее) его больше не трясёт, а за движениями головы оно всё равно следует. Выключи, если лицо отстаёт при резких движениях.",
     "HyperSwap 1A (default)": "HyperSwap 1A (по умолчанию)",
     "HyperSwap 1B": "HyperSwap 1B",
-    "Holds the source face best, cleanest forehead, least flicker in room light and in the dark. Its lips come out pinker in monitor light; colour matching evens that out.": "Лучше всех держит лицо с фото, самый чистый лоб, меньше всего мерцает при свете в комнате и в темноте. При свете монитора губы розовее, подгонка цвета это выравнивает.",
     "Natural colour even without colour matching, but with some source photos it keeps your own face in part of the frames (a quarter of them in monitor light in one test), and in bright room light it can leave dark brow-like smudges on the forehead.": "Естественный цвет даже без подгонки, но с некоторыми фото на части кадров оставляет твоё собственное лицо (в одном тесте при свете монитора на четверти кадров), а при ярком свете в комнате может оставлять на лбу тёмные пятна, похожие на брови.",
     "Virtual camera": "Виртуальная камера",
     "Virtual camera on": "Виртуальная камера включена",
     "No virtual camera found. Install OBS Studio: it adds the \"OBS Virtual Camera\" device (no need to keep OBS running).": "Виртуальная камера не найдена. Установите OBS Studio: он добавляет устройство «OBS Virtual Camera» (держать OBS запущенным не нужно).",
     "Virtual camera needs the pyvirtualcam package: pip install pyvirtualcam": "Для виртуальной камеры нужен пакет pyvirtualcam: pip install pyvirtualcam",
     "Send the Live picture to a virtual camera, so Zoom, Discord, Teams, OBS or a browser can use it as a camera: pick \"OBS Virtual Camera\" there. Needs OBS Studio installed (it doesn't have to be running). The camera gets what the preview shows.": "Передаёт картинку Live в виртуальную камеру, чтобы Zoom, Discord, Teams, OBS или браузер видели её как камеру: выберите там «OBS Virtual Camera». Нужен установленный OBS Studio (запускать его не нужно). Камера получает то же, что показывает предпросмотр.",
-    "Alt+{n} here, {n} in the Live preview. Right-click to remove.": "Alt+{n} здесь, {n} в окне Live. Правый клик — убрать из списка."
+    "Alt+{n} here, {n} in the Live preview. Right-click to remove.": "Alt+{n} здесь, {n} в окне Live. Правый клик — убрать из списка.",
+    "Holds the source face best of the HyperSwap models, cleanest forehead, least flicker in room light and in the dark. Its lips come out pinker in monitor light; colour matching evens that out.": "Лучше других HyperSwap держит лицо с фото, самый чистый лоб, меньше всего мерцает при свете в комнате и в темноте. При свете монитора губы розовее, подгонка цвета это выравнивает.",
+    "The original 128 px model: the closest to the source photo, but blurrier, slower, and flickers about 1.5 times as much as HyperSwap 1A. Uses the ellipse mask whatever is chosen below.": "Исходная модель 128 px: ближе всех к лицу на фото, но мыльнее, медленнее и мерцает примерно в 1,5 раза сильнее HyperSwap 1A. Всегда работает с эллипсом, что бы ни было выбрано ниже."
 }

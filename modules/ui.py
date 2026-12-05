@@ -99,9 +99,9 @@ ROOT_WIDTH = 640
 # wrong with it.
 SWAP_MODELS = [
     ("hyperswap_1a_256", ("HyperSwap 1A (default)",
-        "Holds the source face best, cleanest forehead, least flicker in room "
-        "light and in the dark. Its lips come out pinker in monitor light; "
-        "colour matching evens that out.")),
+        "Holds the source face best of the HyperSwap models, cleanest "
+        "forehead, least flicker in room light and in the dark. Its lips come "
+        "out pinker in monitor light; colour matching evens that out.")),
     ("hyperswap_1b_256", ("HyperSwap 1B",
         "Natural colour even without colour matching, but with some source "
         "photos it keeps your own face in part of the frames (a quarter of "
@@ -110,8 +110,9 @@ SWAP_MODELS = [
     ("hyperswap_1c_256", ("HyperSwap 1C",
         "Flickers the most of the three HyperSwap models.")),
     ("inswapper_128", ("inswapper 128 (original)",
-        "The original 128 px model: blurrier, slower and flickers more than "
-        "HyperSwap. Uses the ellipse mask whatever is chosen below.")),
+        "The original 128 px model: the closest to the source photo, but "
+        "blurrier, slower, and flickers about 1.5 times as much as HyperSwap "
+        "1A. Uses the ellipse mask whatever is chosen below.")),
 ]
 SWAP_MASKS = [
     ("both", ("Ellipse + model mask (default)",
