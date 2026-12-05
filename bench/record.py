@@ -369,9 +369,30 @@ def main() -> None:
     args.out.with_suffix(".segments.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"saved {args.out} ({n_frames} frames, {real_fps:.1f} fps measured)")
-    if abs(real_fps - fps) > 2:
-        print(f"warning: camera delivered {real_fps:.1f} fps, file is tagged {fps}; "
-              "segment timings are approximate. Try a lower --width/--height.")
+    if abs(real_fps - fps) > 0.5:
+        # Auto exposure in dim light slows the camera down (30 -> 24/15 fps).
+        retag(args.out, real_fps)
+
+
+def retag(clip: Path, real_fps: float) -> None:
+    """The file is written at the requested fps, but the camera may deliver
+    fewer frames. Rewrite the timestamps (no re-encode) so it plays at real
+    speed, and move segment times to match. Frames stay the same."""
+    meta_path = clip.with_suffix(".segments.json")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    tagged = meta["fps"]
+    real_fps = round(real_fps, 2)
+    if shutil.which("ffmpeg"):
+        tmp = clip.with_suffix(".retag.mp4")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-itsscale", f"{tagged / real_fps:.6f}",
+                        "-i", str(clip), "-c", "copy", str(tmp)], check=True)
+        tmp.replace(clip)
+    k = tagged / real_fps
+    for s in meta["segments"]:
+        s["start_s"], s["end_s"] = round(s["start_s"] * k, 3), round(s["end_s"] * k, 3)
+    meta["fps"] = real_fps
+    meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"camera delivered {real_fps} fps, clip retagged from {tagged} to {real_fps} fps")
 
 
 if __name__ == "__main__":
