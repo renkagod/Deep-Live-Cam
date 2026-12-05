@@ -9,13 +9,18 @@ every app.
   .venv/Scripts/python bench/camctl.py backup 0            # -> bench/media/camera_0_<name>.json
   .venv/Scripts/python bench/camctl.py restore 0 <file.json>
   .venv/Scripts/python bench/camctl.py set 0 exposure=-5 gain=64 gamma=auto
+  .venv/Scripts/python bench/camctl.py preset 0            # current -> camera_0_<name>.preset.json
+  .venv/Scripts/python bench/camctl.py restore 0 preset    # back to the preset
+  .venv/Scripts/python bench/camctl.py dialog 0            # driver settings window
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import re
 import sys
-from ctypes import POINTER, c_long
+from ctypes import POINTER, Structure, c_long, c_ulong, c_void_p, c_wchar_p
+from ctypes.wintypes import DWORD, HWND, UINT
 from pathlib import Path
 
 from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
@@ -48,6 +53,15 @@ IAMCameraControl = _iface("IAMCameraControl", "{C6E13370-30AC-11d0-A18C-00A0C911
 IAMVideoProcAmp = _iface("IAMVideoProcAmp", "{C6E13360-30AC-11d0-A18C-00A0C9118956}")
 
 
+class CAUUID(Structure):
+    _fields_ = [("cElems", c_ulong), ("pElems", POINTER(GUID))]
+
+
+class ISpecifyPropertyPages(IUnknown):
+    _iid_ = GUID("{B196B28B-BAB4-101A-B69C-00AA00341D07}")
+    _methods_ = [COMMETHOD([], HRESULT, "GetPages", (["out"], POINTER(CAUUID), "pPages"))]
+
+
 class Camera:
     """Driver controls of the DirectShow video input device at ``index``
     (the same index cv2.CAP_DSHOW and pygrabber use)."""
@@ -58,6 +72,7 @@ class Camera:
 
         base, self.name = SystemDeviceEnum().get_filter_by_index(DeviceCategories.VideoInputDevice, index)
         self.index = index
+        self._base = base
         self._ifaces = {}
         for iface in (IAMCameraControl, IAMVideoProcAmp):
             try:
@@ -111,6 +126,21 @@ class Camera:
                 except Exception as e:
                     print(f"  {prop}: {e}")
 
+    def dialog(self, hwnd: int = 0) -> None:
+        """Show the driver's own settings dialog (the one OBS opens under
+        "Configure Video"). Blocks until it is closed. Works while another
+        app or thread streams from the camera."""
+        pages = self._base.QueryInterface(ISpecifyPropertyPages).GetPages()
+        frame = ctypes.windll.oleaut32.OleCreatePropertyFrame
+        frame.argtypes = [HWND, UINT, UINT, c_wchar_p, c_ulong, POINTER(POINTER(IUnknown)),
+                          c_ulong, POINTER(GUID), DWORD, DWORD, c_void_p]
+        frame.restype = HRESULT
+        objects = (POINTER(IUnknown) * 1)(self._base.QueryInterface(IUnknown))
+        try:
+            frame(hwnd, 0, 0, self.name, 1, objects, pages.cElems, pages.pElems, 0, 0, None)
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(ctypes.cast(pages.pElems, c_void_p))
+
     def describe(self) -> str:
         lines = [f"[{self.index}] {self.name}"]
         for prop, c in self.controls.items():
@@ -130,6 +160,11 @@ def backup_path(cam: Camera) -> Path:
     return MEDIA / f"camera_{cam.index}_{slug}.json"
 
 
+def preset_path(cam: Camera) -> Path:
+    """Settings picked for recording; record.py can bring them back."""
+    return backup_path(cam).with_suffix(".preset.json")
+
+
 def main() -> None:
     import _bootstrap  # noqa: F401
     if len(sys.argv) < 3:
@@ -142,8 +177,16 @@ def main() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"name": cam.name, "settings": cam.snapshot()}, indent=2), encoding="utf-8")
         print(f"saved {path}")
+    elif cmd == "preset":
+        path = preset_path(cam)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"name": cam.name, "settings": cam.snapshot()}, indent=2), encoding="utf-8")
+        print(f"saved {path}")
+    elif cmd == "dialog":
+        cam.dialog()
     elif cmd == "restore":
-        path = Path(sys.argv[3]) if len(sys.argv) > 3 else backup_path(cam)
+        arg = sys.argv[3] if len(sys.argv) > 3 else None
+        path = preset_path(cam) if arg == "preset" else Path(arg) if arg else backup_path(cam)
         cam.apply(json.loads(path.read_text(encoding="utf-8"))["settings"])
         print(cam.describe())
     elif cmd == "set":

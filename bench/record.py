@@ -80,18 +80,24 @@ def overlay(frame: np.ndarray, title: str, sub: str, progress: float, rec: bool)
 
 class Preview:
     """Preview window on Qt: requirements.txt installs opencv-python-headless,
-    which replaces cv2's own windows (cv2.imshow raises "not implemented")."""
+    which replaces cv2's own windows (cv2.imshow raises "not implemented").
 
-    def __init__(self, title: str) -> None:
+    Under the picture: the camera driver's settings dialog and a button that
+    brings back the saved preset (bench/media/camera_<i>_<name>.preset.json)."""
+
+    def __init__(self, title: str, camera: int) -> None:
         from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QApplication, QLabel
+        from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QPushButton,
+                                       QSizePolicy, QVBoxLayout, QWidget)
 
         self.app = QApplication.instance() or QApplication(sys.argv)
+        self.camera = camera
         self.key: str | None = None
         self.closed = False
+        self._dialog_open = False
         preview = self
 
-        class Label(QLabel):
+        class Window(QWidget):
             def keyPressEvent(self, e):  # noqa: N802 (Qt name)
                 if e.key() == Qt.Key.Key_Escape:
                     preview.key = "esc"
@@ -102,20 +108,83 @@ class Preview:
                 preview.closed = True
                 e.accept()
 
-        self.label = Label()
-        self.label.setWindowTitle(title)
-        # The frame is scaled to the window, so the window can be any size.
+        self.window = Window()
+        self.window.setWindowTitle(title)
+        self.window.setStyleSheet("background: black; color: #ddd;")
+        self.window.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+        # The frame is scaled to the label, so the window can be any size.
+        self.label = QLabel()
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.label.setMinimumSize(320, 180)
-        self.label.setStyleSheet("background: black;")
-        screen = self.app.primaryScreen().availableGeometry()
-        w = min(1280, int(screen.width() * 0.8))
-        self.label.resize(w, w * 9 // 16)
+
+        self.buttons = []
+        bar = QHBoxLayout()
+        bar.setContentsMargins(8, 0, 8, 0)
+        for text, slot in (("Настройки камеры", self._open_dialog),
+                           ("Вернуть мои значения", self._restore_preset)):
+            b = QPushButton(text)
+            # No focus, so Space keeps going to the window, not to the button.
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setStyleSheet("background: #333; padding: 6px 14px;")
+            b.clicked.connect(slot)
+            bar.addWidget(b)
+            self.buttons.append(b)
+        self.status = QLabel("")
+        bar.addWidget(self.status, 1)
+
+        lay = QVBoxLayout(self.window)
+        lay.setContentsMargins(0, 0, 0, 6)
+        lay.addWidget(self.label, 1)
+        lay.addLayout(bar)
+
         self._aspect = Qt.AspectRatioMode.KeepAspectRatio
         self._smooth = Qt.TransformationMode.SmoothTransformation
-        self.label.show()
-        self.label.raise_()
-        self.label.activateWindow()
+        screen = self.app.primaryScreen().availableGeometry()
+        w = min(1280, int(screen.width() * 0.8))
+        self.window.resize(w, w * 9 // 16 + 44)
+        self.window.show()
+        self.window.raise_()
+        self.window.activateWindow()
+
+    def _open_dialog(self) -> None:
+        # The driver dialog is modal with its own message loop: run it in a
+        # thread so the preview keeps updating while the sliders move.
+        if self._dialog_open:
+            return
+        import threading
+
+        def run():
+            import comtypes
+            comtypes.CoInitialize()
+            try:
+                from camctl import Camera
+                Camera(self.camera).dialog()
+            except Exception as e:  # noqa: BLE001
+                print(f"camera settings: {e}")
+            finally:
+                self._dialog_open = False
+                comtypes.CoUninitialize()
+
+        self._dialog_open = True
+        threading.Thread(target=run, daemon=True).start()
+
+    def _restore_preset(self) -> None:
+        from camctl import Camera, preset_path
+        cam = Camera(self.camera)
+        path = preset_path(cam)
+        if not path.exists():
+            self.status.setText(f"нет пресета {path.name}")
+            return
+        cam.apply(json.loads(path.read_text(encoding="utf-8"))["settings"])
+        self.status.setText("вернул значения из пресета")
+
+    def lock_settings(self) -> None:
+        """No settings changes while recording: they would spoil the clip."""
+        for b in self.buttons:
+            b.setEnabled(False)
+        self.status.setText("идёт запись, настройки заблокированы")
 
     def show(self, bgr: np.ndarray) -> str | None:
         """Draw a frame, pump Qt events, return 'esc', 'space' or None."""
@@ -133,7 +202,7 @@ class Preview:
         return key
 
     def close(self) -> None:
-        self.label.close()
+        self.window.close()
         self.app.processEvents()
 
 
@@ -209,7 +278,7 @@ def main() -> None:
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.out.with_suffix(".part.mp4")
-    win = Preview("record: Esc - cancel, Space - next prompt")
+    win = Preview("record: Esc - cancel, Space - next prompt", args.camera)
 
     # Wait for Space so there is time to sit down and set the light.
     first = SCRIPT[0][2]
@@ -218,7 +287,7 @@ def main() -> None:
         if not ok:
             continue
         key = win.show(overlay(frame, "Сядь как обычно и нажми Пробел",
-                               f"Esc - выход · первым будет: {first}", 0.0, False))
+                               f"Esc - выход · первым: {first}", 0.0, False))
         if key == "esc":
             cap.release()
             win.close()
@@ -227,6 +296,7 @@ def main() -> None:
         if key == "space":
             break
 
+    win.lock_settings()
     # Countdown: preview only.
     t_end = time.perf_counter() + COUNTDOWN_S
     while (left := t_end - time.perf_counter()) > 0:
