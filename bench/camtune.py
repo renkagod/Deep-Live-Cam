@@ -200,7 +200,15 @@ def tune(index: int, args, det) -> dict:
     try:
         for stage, cands in (("A", candidates_a(cam)), ("B", None)):
             if cands is None:
-                top = sorted((r for r in rows if r["stage"] == "A"), key=lambda r: -r["score"])[:2]
+                # Stage A runs gamma/brightness at their defaults, which can
+                # leave a short (fast) exposure looking too dark to win even
+                # though gamma/brightness would fix it. So stage B refines the
+                # overall top two *and* the best setting that keeps --min-fps.
+                stage_a = sorted((r for r in rows if r["stage"] == "A"), key=lambda r: -r["score"])
+                top = stage_a[:2]
+                fast = [r for r in stage_a if r["fps"] >= args.min_fps and r["det_rate"] > 0]
+                if fast and fast[0] not in top:
+                    top.append(fast[0])
                 cands = [c for t in top for c in candidates_b(cam, t["cfg"])]
             for cfg in cands:
                 apply(cam, cfg, defaults)
