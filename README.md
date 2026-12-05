@@ -374,7 +374,10 @@ python run.py --execution-provider openvino
 -   Select a source face image.
 -   Click "Live".
 -   Wait for the preview to appear (10-30 seconds).
--   Use a screen capture tool like OBS to stream.
+-   To use it in a call or stream (Zoom, Discord, Teams, OBS, a browser), turn on
+    "Virtual camera" in the Camera card and pick "OBS Virtual Camera" as the
+    camera in that app. It needs OBS Studio installed, which adds that device;
+    OBS itself doesn't have to be running.
 -   To change the face, select a new source image.
 
 ## Download all models in this huggingface link

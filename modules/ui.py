@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 import modules.globals
 import modules.metadata
 from modules.capturer import get_video_frame, get_video_frame_total
+from modules.virtual_camera import VirtualCamera
 from modules.face_analyser import (
     KeypointSmoother,
     add_blank_map,
@@ -370,6 +371,7 @@ def save_switch_states():
         "show_fps": modules.globals.show_fps,
         "live_async_swap": modules.globals.live_async_swap,
         "live_smoothing": modules.globals.live_smoothing,
+        "virtual_camera": modules.globals.virtual_camera,
         "mouth_mask": modules.globals.mouth_mask,
         "show_mouth_mask_box": modules.globals.show_mouth_mask_box,
         "mouth_mask_size": modules.globals.mouth_mask_size,
@@ -404,6 +406,7 @@ def load_switch_states():
         modules.globals.show_fps = state.get("show_fps", False)
         modules.globals.live_async_swap = state.get("live_async_swap", False)
         modules.globals.live_smoothing = state.get("live_smoothing", True)
+        modules.globals.virtual_camera = state.get("virtual_camera", False)
         # Mouth mask always starts disabled (slider at 0) on launch,
         # regardless of the persisted value — enable it explicitly each session.
         modules.globals.mouth_mask_size = 0.0
@@ -975,6 +978,19 @@ class MainWindow(QMainWindow):
         )
         grid.addWidget(self.sw_smoothing, 4, 0, 1, 3)
 
+        # Row 5: virtual camera
+        self.sw_virtual_camera = _Switch(
+            _("Virtual camera"), modules.globals.virtual_camera,
+            _("Send the Live picture to a virtual camera, so Zoom, Discord, "
+              "Teams, OBS or a browser can use it as a camera: pick \"OBS "
+              "Virtual Camera\" there. Needs OBS Studio installed (it doesn't "
+              "have to be running). The camera gets what the preview shows."),
+        )
+        self.sw_virtual_camera.toggled.connect(
+            lambda v: (setattr(modules.globals, "virtual_camera", v), save_switch_states())
+        )
+        grid.addWidget(self.sw_virtual_camera, 5, 0, 1, 3)
+
         grid.setColumnStretch(1, 1)
         return card
 
@@ -1361,6 +1377,7 @@ class _ProcessingWorker(QThread):
         cached_many_faces = None
         det_interval = max(1, round(self._fps * 0.08))
         smoother = KeypointSmoother(min_cutoff=2.0, beta=3.0)
+        vcam = None
 
         while not self._stop.is_set():
             try:
@@ -1515,6 +1532,15 @@ class _ProcessingWorker(QThread):
                 frame_count = 0
                 prev_time = current_time
 
+            # Before the FPS overlay: that is for the preview only.
+            if modules.globals.virtual_camera:
+                if vcam is None:
+                    vcam = VirtualCamera(self._fps, update_status)
+                vcam.send(temp_frame)
+            elif vcam is not None:
+                vcam.close()
+                vcam = None
+
             if modules.globals.show_fps:
                 cv2.putText(
                     temp_frame, f"FPS: {fps:.1f}", (10, 30),
@@ -1535,6 +1561,8 @@ class _ProcessingWorker(QThread):
 
         if async_swapper is not None:
             async_swapper.close()
+        if vcam is not None:
+            vcam.close()
 
 
 class WebcamPreviewWindow(QWidget):
