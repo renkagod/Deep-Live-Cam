@@ -11,6 +11,8 @@ Two passes over the clip:
   quality  -- the same pipeline again with a fresh state, writing a
               side-by-side video and a contact sheet, and scoring identity
               (ArcFace similarity to the source), coverage and flicker.
+              With models/glintr100.onnx present, identity is also scored by
+              that second recognizer (identity2_*), see IndependentId.
 
 Usage:
   .venv/Scripts/python bench/run_bench.py --video bench/media/clip.mp4 \
@@ -46,6 +48,32 @@ ENHANCERS = {
     "gpen512": ("face_enhancer_gpen512", "face_enhancer_gpen512"),
 }
 WARMUP_FRAMES = 30
+
+
+class IndependentId:
+    """Identity by a recognizer the swap models weren't built around.
+
+    The main identity score uses buffalo_l's ArcFace (w600k_r50), the same
+    embedding inswapper and HyperSwap take as their source input, so it can
+    favour one model over another for reasons a person wouldn't see. This one
+    is glintr100 from insightface's antelopev2 pack: a ResNet-100 trained on
+    another dataset (Glint360K). Runs on CUDA (a TensorRT engine for it would
+    take minutes to build for a bench-only model).
+    """
+
+    PATH = ROOT / "models" / "glintr100.onnx"
+
+    def __init__(self) -> None:
+        from insightface.model_zoo import get_model
+        self.model = get_model(str(self.PATH),
+                               providers=["CUDAExecutionProvider", "CPUExecutionProvider"])
+        self.model.prepare(ctx_id=0)
+
+    def __call__(self, img: np.ndarray, face) -> np.ndarray:
+        from insightface.utils import face_align
+        aimg = face_align.norm_crop(img, landmark=face.kps, image_size=self.model.input_size[0])
+        feat = self.model.get_feat(aimg).ravel()
+        return feat / np.linalg.norm(feat)
 
 
 # --------------------------------------------------------------------------
@@ -420,7 +448,8 @@ def face_crop(img: np.ndarray, bbox: np.ndarray, size: int = 128) -> np.ndarray 
 
 
 def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_face, out_dir: Path,
-                 info: dict, segments: list[dict]) -> dict:
+                 info: dict, segments: list[dict], indep=None) -> dict:
+    """``indep`` is (IndependentId, source embedding from it) or None."""
     timer.enabled = False
     pipe.reset()
     half_w = min(960, info["width"])
@@ -431,8 +460,8 @@ def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_fa
     sheet: list[np.ndarray] = []
 
     src_emb = source_face.normed_embedding
-    ident_out, ident_in = [], []
-    per_frame = []  # (index, swapped, identity or None, flicker or None)
+    ident_out, ident_in, ident2_in = [], [], []
+    per_frame = []  # (index, swapped, identity or None, flicker or None, identity2 or None)
     prev_residual = None
     q: queue.Queue = queue.Queue(maxsize=16)
     frame_reader(video, q, args.frames)
@@ -444,7 +473,7 @@ def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_fa
         i += 1
         original = frame.copy()
         out, targets = pipe(frame, source_face)
-        ident = flick = None
+        ident = flick = ident2 = None
         if targets:
             crop_out = face_crop(out, targets[0].bbox)
             crop_in = face_crop(original, targets[0].bbox)
@@ -460,12 +489,16 @@ def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_fa
                 if got is not None and got.normed_embedding is not None:
                     ident = float(np.dot(src_emb, got.normed_embedding))
                     ident_out.append(ident)
+                    if indep is not None:
+                        ident2 = float(np.dot(indep[1], indep[0](out, got)))
                 got_in = pipe.fa.get_one_face(original)
                 if got_in is not None and got_in.normed_embedding is not None:
                     ident_in.append(float(np.dot(src_emb, got_in.normed_embedding)))
+                    if indep is not None:
+                        ident2_in.append(float(np.dot(indep[1], indep[0](original, got_in))))
         else:
             prev_residual = None
-        per_frame.append((i, bool(targets), ident, flick))
+        per_frame.append((i, bool(targets), ident, flick, ident2))
 
         if writer or i in sheet_at:
             pair = np.hstack([cv2.resize(original, (half_w, half_h), interpolation=cv2.INTER_AREA),
@@ -484,16 +517,23 @@ def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_fa
         rows = list(rows)
         ids = [r[2] for r in rows if r[2] is not None]
         fl = [r[3] for r in rows if r[3] is not None]
-        return {
+        ids2 = [r[4] for r in rows if r[4] is not None]
+        out = {
             "frames": len(rows),
             "coverage": round(sum(r[1] for r in rows) / max(1, len(rows)), 4),
             "identity_mean": round(float(np.mean(ids)), 4) if ids else None,
             "identity_p10": round(float(np.percentile(ids, 10)), 4) if ids else None,
             "flicker": round(float(np.mean(fl)), 3) if fl else None,
         }
+        if indep is not None:
+            out["identity2_mean"] = round(float(np.mean(ids2)), 4) if ids2 else None
+            out["identity2_p10"] = round(float(np.percentile(ids2, 10)), 4) if ids2 else None
+        return out
 
     res = agg(per_frame)
     res["identity_input_mean"] = round(float(np.mean(ident_in)), 4) if ident_in else None
+    if indep is not None:
+        res["identity2_input_mean"] = round(float(np.mean(ident2_in)), 4) if ident2_in else None
     if segments:
         res["segments"] = {
             s["name"]: agg(r for r in per_frame if s["start"] <= r[0] < s["end"])
@@ -572,6 +612,10 @@ def main() -> None:
     source_face = get_one_face(src_img) if src_img is not None else None
     if source_face is None:
         sys.exit(f"no face found in {args.source}")
+    indep = None
+    if not args.skip_quality and IndependentId.PATH.exists():
+        ind = IndependentId()
+        indep = (ind, ind(src_img, source_face))
     providers = session_providers(pipe)
     print(f"[bench] providers: {providers}")
 
@@ -625,7 +669,7 @@ def main() -> None:
         if not args.skip_quality:
             print("[bench]   quality pass...", flush=True)
             pipe.reset()
-            result["quality"] = quality_pass(args, video, pipe, timer, source_face, out_dir, info, segments)
+            result["quality"] = quality_pass(args, video, pipe, timer, source_face, out_dir, info, segments, indep)
         (out_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         summaries.append((result, out_dir))
 
@@ -647,6 +691,9 @@ def print_summary(r: dict) -> None:
     if q:
         print(f"  coverage {q['coverage']:.1%}  identity {q['identity_mean']} (p10 {q['identity_p10']},"
               f" input {q['identity_input_mean']})  flicker {q['flicker']}")
+        if "identity2_mean" in q:
+            print(f"  identity2 (glintr100) {q['identity2_mean']} (p10 {q['identity2_p10']},"
+                  f" input {q['identity2_input_mean']})")
         for name, seg in (q.get("segments") or {}).items():
             print(f"    {name:14s} coverage {seg['coverage']:.0%}  identity {seg['identity_mean']}"
                   f"  flicker {seg['flicker']}")
