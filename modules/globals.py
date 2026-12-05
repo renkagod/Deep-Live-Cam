@@ -47,6 +47,7 @@ show_fps: bool = False
 live_async_swap: bool = False    # Run the swap model off the live loop (see AsyncLiveSwapper)
 live_smoothing: bool = True      # One Euro filter on the face keypoints in Live (KeypointSmoother)
 virtual_camera: bool = False     # Send Live frames to a virtual camera (modules/virtual_camera.py)
+recent_sources: list = []        # Recent source photos, newest first (modules/face_library.py)
 
 # System Configuration
 max_memory: int | None = None        # Memory limit in GB? (Needs clarification)

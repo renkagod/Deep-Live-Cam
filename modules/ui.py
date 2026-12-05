@@ -26,12 +26,13 @@ import requests
 from PIL import Image, ImageOps
 from PySide6.QtCore import (
     QObject,
+    QSize,
     QThread,
     QTimer,
     Qt,
     Signal,
 )
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -47,6 +48,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSlider,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -55,6 +57,7 @@ import modules.globals
 import modules.metadata
 from modules.capturer import get_video_frame, get_video_frame_total
 from modules.virtual_camera import VirtualCamera
+from modules.face_library import MAX_RECENT, add_recent, existing, remove_recent, same_file
 from modules.face_analyser import (
     KeypointSmoother,
     add_blank_map,
@@ -224,6 +227,14 @@ QSlider::sub-page:horizontal {
     border-radius: 3px;
 }
 
+QToolButton#recentFace {
+    background-color: #2a2a2a;
+    border: 2px solid #2a2a2a;
+    border-radius: 6px;
+    padding: 1px;
+}
+QToolButton#recentFace:hover { border-color: #4a4a4a; }
+QToolButton#recentFace:checked { border-color: #2d6cdf; }
 QLabel#imageDrop {
     background-color: #2a2a2a;
     border: 2px dashed #444;
@@ -372,6 +383,7 @@ def save_switch_states():
         "live_async_swap": modules.globals.live_async_swap,
         "live_smoothing": modules.globals.live_smoothing,
         "virtual_camera": modules.globals.virtual_camera,
+        "recent_sources": existing(modules.globals.recent_sources),
         "mouth_mask": modules.globals.mouth_mask,
         "show_mouth_mask_box": modules.globals.show_mouth_mask_box,
         "mouth_mask_size": modules.globals.mouth_mask_size,
@@ -407,6 +419,8 @@ def load_switch_states():
         modules.globals.live_async_swap = state.get("live_async_swap", False)
         modules.globals.live_smoothing = state.get("live_smoothing", True)
         modules.globals.virtual_camera = state.get("virtual_camera", False)
+        recent = state.get("recent_sources", [])
+        modules.globals.recent_sources = existing(recent if isinstance(recent, list) else [])
         # Mouth mask always starts disabled (slider at 0) on launch,
         # regardless of the persisted value — enable it explicitly each session.
         modules.globals.mouth_mask_size = 0.0
@@ -570,6 +584,9 @@ class MainWindow(QMainWindow):
         # Source/Target row
         layout.addLayout(self._build_image_row())
 
+        # Recent source faces
+        layout.addWidget(self._build_recent_bar())
+
         # Options grid
         layout.addWidget(self._build_options_card())
 
@@ -657,6 +674,79 @@ class MainWindow(QMainWindow):
         row.addLayout(swap_col)
         row.addLayout(tgt_col)
         return row
+
+    # ── recent source faces ──────────────────────────────────────────────
+
+    def _build_recent_bar(self) -> QWidget:
+        self.recent_bar = QWidget()
+        self._recent_layout = QHBoxLayout(self.recent_bar)
+        self._recent_layout.setContentsMargins(0, 0, 0, 0)
+        self._recent_layout.setSpacing(6)
+        self._recent_thumbs: dict = {}
+        for n in range(1, MAX_RECENT + 1):
+            shortcut = QShortcut(QKeySequence(f"Alt+{n}"), self)
+            shortcut.activated.connect(lambda n=n: self.use_recent_source(n - 1))
+        self._refresh_recent()
+        return self.recent_bar
+
+    def _recent_thumb(self, path: str) -> QIcon:
+        icon = self._recent_thumbs.get(path)
+        if icon is None:
+            icon = QIcon(render_image_preview(path, (44, 44)))
+            self._recent_thumbs[path] = icon
+        return icon
+
+    def _refresh_recent(self) -> None:
+        while self._recent_layout.count():
+            widget = self._recent_layout.takeAt(0).widget()
+            if widget is not None:
+                widget.deleteLater()
+        recent = existing(modules.globals.recent_sources)
+        modules.globals.recent_sources = recent
+        self._recent_layout.addStretch(1)
+        for i, path in enumerate(recent):
+            try:
+                icon = self._recent_thumb(path)
+            except Exception:
+                continue
+            button = QToolButton()
+            button.setObjectName("recentFace")
+            button.setIcon(icon)
+            button.setIconSize(QSize(44, 44))
+            button.setCheckable(True)
+            button.setChecked(same_file(path, modules.globals.source_path))
+            button.setToolTip(
+                os.path.basename(path) + "\n"
+                + _("Alt+{n} here, {n} in the Live preview. Right-click to remove.").format(n=i + 1)
+            )
+            button.clicked.connect(lambda _checked=False, p=path: self.use_source(p))
+            button.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            button.customContextMenuRequested.connect(lambda _pos, p=path: self._forget_recent(p))
+            self._recent_layout.addWidget(button)
+        self._recent_layout.addStretch(1)
+        self.recent_bar.setVisible(bool(recent))
+
+    def use_source(self, path: str) -> None:
+        """Make ``path`` the source face and add it to the recent faces."""
+        if not (path and os.path.isfile(path) and is_image(path)):
+            return
+        modules.globals.source_path = path
+        self.source_label.setPixmap(render_image_preview(path, (200, 200)))
+        self.source_label.setText("")
+        modules.globals.recent_sources = add_recent(modules.globals.recent_sources, path)
+        save_switch_states()
+        self._refresh_recent()
+
+    def use_recent_source(self, index: int) -> None:
+        recent = existing(modules.globals.recent_sources)
+        if 0 <= index < len(recent):
+            self.use_source(recent[index])
+
+    def _forget_recent(self, path: str) -> None:
+        modules.globals.recent_sources = remove_recent(modules.globals.recent_sources, path)
+        self._recent_thumbs.pop(path, None)
+        save_switch_states()
+        self._refresh_recent()
 
     # ── options card ─────────────────────────────────────────────────────
 
@@ -1033,16 +1123,15 @@ class MainWindow(QMainWindow):
             _IMAGE_FILE_FILTER,
         )
         if path and is_image(path):
-            modules.globals.source_path = path
             _RECENT_SOURCE_DIR = os.path.dirname(path)
-            self.source_label.setPixmap(render_image_preview(path, (200, 200)))
-            self.source_label.setText("")
+            self.use_source(path)
         elif not path:
             return
         else:
             modules.globals.source_path = None
             self.source_label.clear()
             self.source_label.setText(_("Source face"))
+        self._refresh_recent()
 
     def _on_select_target(self) -> None:
         global _RECENT_TARGET_DIR
@@ -1107,6 +1196,7 @@ class MainWindow(QMainWindow):
             modules.globals.source_path = temp_path
             self.source_label.setPixmap(pixmap)
             self.source_label.setText("")
+            self._refresh_recent()
         except Exception as exc:
             print(f"Failed to fetch random face: {exc}")
 
@@ -1125,6 +1215,7 @@ class MainWindow(QMainWindow):
         self.target_label.setPixmap(render_image_preview(sp, (200, 200)))
         self.source_label.setText("")
         self.target_label.setText("")
+        self._refresh_recent()
 
     def _on_map_faces_toggled(self, value: bool) -> None:
         modules.globals.map_faces = value
@@ -1619,6 +1710,15 @@ class WebcamPreviewWindow(QWidget):
             return
         bgr_frame = fit_image_to_size(bgr_frame, self.width(), self.height())
         self._image_label.setPixmap(_bgr_to_qpixmap(bgr_frame))
+
+    def keyPressEvent(self, event) -> None:
+        # 1-9: switch to that recent source face (the processing loop picks
+        # up the new source path on its next frame).
+        n = event.key() - Qt.Key.Key_1.value
+        if 0 <= n < MAX_RECENT and _MAIN is not None:
+            _MAIN.use_recent_source(n)
+            return
+        super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
         # __init__ can bail out before these exist (e.g. the camera fails to open),

@@ -378,7 +378,9 @@ python run.py --execution-provider openvino
     "Virtual camera" in the Camera card and pick "OBS Virtual Camera" as the
     camera in that app. It needs OBS Studio installed, which adds that device;
     OBS itself doesn't have to be running.
--   To change the face, select a new source image.
+-   To change the face, select a new source image. The last 9 source images
+    stay as thumbnails under the images: click one, or press 1-9 in the Live
+    preview (Alt+1-9 in the main window), to switch to it.
 
 ## Download all models in this huggingface link
 - [**Download models here**](https://huggingface.co/hacksider/deep-live-cam/tree/main)
