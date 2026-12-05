@@ -201,13 +201,28 @@ def main() -> None:
     tmp = args.out.with_suffix(".part.mp4")
     win = Preview("record: Esc - cancel, Space - next prompt")
 
+    # Wait for Space so there is time to sit down and set the light.
+    first = SCRIPT[0][2]
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        key = win.show(overlay(frame, "Сядь как обычно и нажми Пробел",
+                               f"Esc - выход · первым будет: {first}", 0.0, False))
+        if key == "esc":
+            cap.release()
+            win.close()
+            print("cancelled")
+            return
+        if key == "space":
+            break
+
     # Countdown: preview only.
     t_end = time.perf_counter() + COUNTDOWN_S
     while (left := t_end - time.perf_counter()) > 0:
         ok, frame = cap.read()
         if not ok:
             continue
-        first = SCRIPT[0][2]
         if win.show(overlay(frame, f"Старт через {left:.0f}…", f"Первым: {first}", 0.0, False)) == "esc":
             cap.release()
             win.close()
@@ -247,6 +262,13 @@ def main() -> None:
             break
 
     real_s = time.perf_counter() - t_rec
+    # Driver settings as they were while recording (exposure, gain...).
+    try:
+        from camctl import Camera
+        _cam = Camera(args.camera)
+        cam_name, cam_settings = _cam.name, _cam.snapshot()
+    except Exception:
+        cam_name, cam_settings = None, None
     if isinstance(writer, subprocess.Popen):
         writer.stdin.close()
         writer.wait()
@@ -261,7 +283,8 @@ def main() -> None:
         return
     tmp.replace(args.out)
     real_fps = n_frames / real_s
-    meta = {"camera": args.camera, "width": w, "height": h, "fps": fps,
+    meta = {"camera": args.camera, "camera_name": cam_name, "camera_settings": cam_settings,
+            "width": w, "height": h, "fps": fps,
             "measured_fps": round(real_fps, 2), "frames": n_frames, "segments": segments}
     args.out.with_suffix(".segments.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
