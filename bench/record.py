@@ -5,9 +5,13 @@ clean (no overlay). Next to the clip a .segments.json is written so
 run_bench.py can report coverage/identity/flicker per segment
 (e.g. how often the face is lost while turning to profile).
 
-  .venv/Scripts/python bench/record.py                 # camera 0, 1080p
-  .venv/Scripts/python bench/record.py --list          # list cameras
-  .venv/Scripts/python bench/record.py --camera 1 --out bench/media/glasses.mp4
+One clip per lighting condition, same movements in each, so the light is
+the only thing that changes between them:
+
+  .venv/Scripts/python bench/record.py bright      # room light on
+  .venv/Scripts/python bench/record.py monitor     # room dark, monitor only
+  .venv/Scripts/python bench/record.py lowlight    # dim lamp / dusk
+  .venv/Scripts/python bench/record.py --list      # list cameras
 
 Keys: Esc aborts (nothing is kept), Space skips to the next prompt.
 """
@@ -30,16 +34,16 @@ from PIL import Image, ImageDraw, ImageFont
 
 # (segment name, seconds, prompt shown on screen)
 SCRIPT = [
-    ("frontal", 8, "Смотри в камеру и говори что-нибудь спокойно"),
+    ("frontal", 8, "Сиди как обычно, смотри в камеру, спокойно считай вслух до 20"),
     ("turn_lr", 8, "Медленно поворачивай голову влево и вправо, примерно до 45°"),
-    ("tilt", 6, "Наклоняй голову вверх-вниз и к плечам"),
-    ("expressions", 7, "Улыбнись, поморгай, широко открой рот, нахмурься"),
-    ("talk_fast", 6, "Говори быстро и с эмоциями, активно двигай губами"),
-    ("occlusion", 7, "Проводи рукой перед лицом, трогай подбородок и щёку"),
-    ("distance", 8, "Отодвинься как можно дальше, потом подвинься очень близко"),
+    ("tilt", 6, "Кивай вверх-вниз, наклоняй голову к левому и правому плечу"),
+    ("expressions", 7, "Улыбнись с зубами, поморгай, широко открой рот, нахмурься"),
+    ("talk_fast", 6, "Говори быстро и с эмоциями, как в споре в дискорде"),
+    ("occlusion", 7, "Проводи ладонью перед лицом, трогай подбородок и щёку"),
+    ("distance", 8, "Откинься на спинку как можно дальше, потом наклонись к камере"),
     ("profile", 6, "Резко поворачивайся в профиль и обратно, в обе стороны"),
-    ("partial", 6, "Наполовину прикрой лицо (очки, ладонь, кружка у рта)"),
-    ("lighting", 7, "Поменяй свет: отвернись от окна или лампы, выключи свет"),
+    ("partial", 6, "Прикрой пол-лица: кружка у рта, рука у лба, капюшон или очки"),
+    ("still", 4, "Замри и смотри в камеру"),
 ]
 COUNTDOWN_S = 3
 
@@ -99,12 +103,17 @@ def main() -> None:
     p.add_argument("--width", type=int, default=1920)
     p.add_argument("--height", type=int, default=1080)
     p.add_argument("--fps", type=int, default=30)
-    p.add_argument("--out", type=Path, default=MEDIA / "clip.mp4")
+    p.add_argument("name", nargs="?", default="clip",
+                   help="clip name, saved as bench/media/<name>.mp4 (e.g. bright, monitor, lowlight)")
+    p.add_argument("--out", type=Path, help="explicit output path instead of the name")
     p.add_argument("--list", action="store_true", help="list cameras and exit")
     args = p.parse_args()
     if args.list:
         list_cameras()
         return
+    args.out = args.out or MEDIA / f"{args.name}.mp4"
+    if args.out.exists():
+        print(f"{args.out} already exists, it will be replaced if you finish the recording")
 
     from modules.video_capture import VideoCapturer
     cap = VideoCapturer(args.camera)

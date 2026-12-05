@@ -209,13 +209,14 @@ def load_segments(video: Path, fps: float) -> list[dict]:
 class Pipeline:
     """The live worker's single-source loop, minus the Qt plumbing."""
 
-    def __init__(self, args, timer: StageTimer, camera_fps: float) -> None:
+    def __init__(self, args, timer: StageTimer) -> None:
         from modules import face_analyser as fa
         from modules.processors.frame import face_swapper as fs
         import importlib
 
         self.fa, self.fs, self.timer = fa, fs, timer
-        self.det_interval = args.det_interval or max(1, round(camera_fps * 0.08))
+        self.det_interval_arg = args.det_interval
+        self.det_interval = 1
         self.many = args.many_faces
         self.enhancer = None
         if args.enhancer != "none":
@@ -236,6 +237,10 @@ class Pipeline:
         # swap_face, so patching the module attribute times it in place.
         fs.paste_swapped_face = timer.wrap("paste", fs.paste_swapped_face)
         self.reset()
+
+    def set_camera_fps(self, fps: float) -> None:
+        # Same rule as the live worker: detect about every 80 ms.
+        self.det_interval = self.det_interval_arg or max(1, round(fps * 0.08))
 
     def reset(self) -> None:
         self.det_count = 0
@@ -307,9 +312,9 @@ def session_providers(pipe: Pipeline) -> dict:
 # --------------------------------------------------------------------------
 # passes
 
-def speed_pass(args, pipe: Pipeline, timer: StageTimer, source_face) -> dict:
+def speed_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_face) -> dict:
     q: queue.Queue = queue.Queue(maxsize=16)
-    frame_reader(args.video, q, args.frames)
+    frame_reader(video, q, args.frames)
     proc = psutil.Process()
     proc.cpu_percent(None)
     gpu = GpuSampler()
@@ -399,7 +404,7 @@ def face_crop(img: np.ndarray, bbox: np.ndarray, size: int = 128) -> np.ndarray 
     return cv2.resize(img[y1:y2, x1:x2], (size, size), interpolation=cv2.INTER_AREA).astype(np.float32)
 
 
-def quality_pass(args, pipe: Pipeline, timer: StageTimer, source_face, out_dir: Path,
+def quality_pass(args, video: Path, pipe: Pipeline, timer: StageTimer, source_face, out_dir: Path,
                  info: dict, segments: list[dict]) -> dict:
     timer.enabled = False
     pipe.reset()
@@ -415,7 +420,7 @@ def quality_pass(args, pipe: Pipeline, timer: StageTimer, source_face, out_dir: 
     per_frame = []  # (index, swapped, identity or None, flicker or None)
     prev_residual = None
     q: queue.Queue = queue.Queue(maxsize=16)
-    frame_reader(args.video, q, args.frames)
+    frame_reader(video, q, args.frames)
     i = -1
     while True:
         frame = q.get()
@@ -486,7 +491,8 @@ def quality_pass(args, pipe: Pipeline, timer: StageTimer, source_face, out_dir: 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--video", type=Path, required=True)
+    p.add_argument("--video", type=Path, nargs="+", required=True,
+                   help="one or more clips; models load once, each clip gets its own result")
     p.add_argument("--source", type=Path, required=True, help="photo of the face to swap in")
     p.add_argument("--label", default="run")
     p.add_argument("--frames", type=int, help="limit frames (default: whole clip)")
@@ -505,23 +511,27 @@ def main() -> None:
     p.add_argument("--skip-quality", action="store_true")
     p.add_argument("--no-video", action="store_true", help="quality pass without side_by_side.mp4")
     args = p.parse_args()
-    args.video = args.video.resolve()
+    videos = [v.resolve() for v in args.video]
     args.source = args.source.resolve()
-
-    for path in (args.video, args.source):
+    for path in (*videos, args.source):
         if not path.exists():
             sys.exit(f"not found: {path}")
 
     configure_globals(args)
-    info = video_info(args.video)
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out_dir = RESULTS / f"{stamp}_{args.label}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-
     timer = StageTimer()
     gpu_idle = GpuSampler.query()
+    busy = []
+    for _ in range(4):
+        s = GpuSampler.query()
+        if s:
+            busy.append(s[1])
+        time.sleep(0.25)
+    gpu_busy_before = round(float(np.mean(busy)), 1) if busy else None
+    if gpu_busy_before and gpu_busy_before > 10:
+        print(f"[bench] warning: GPU is already {gpu_busy_before}% busy before the run"
+              " (game, video, OBS?); timings will be noisy")
     t0 = time.perf_counter()
-    pipe = Pipeline(args, timer, info["fps"])
+    pipe = Pipeline(args, timer)
     from modules.face_analyser import get_face_analyser, get_one_face
     get_face_analyser()
     swapper = pipe.fs.get_face_swapper()
@@ -530,48 +540,66 @@ def main() -> None:
     swapper.session = TimedSession(swapper.session, timer, "swap_model")
     load_s = time.perf_counter() - t0
 
-    src_img = cv2.imread(str(args.source))
-    source_face = get_one_face(src_img)
+    # np.fromfile + imdecode: cv2.imread can't open non-ASCII paths on Windows.
+    src_img = cv2.imdecode(np.fromfile(str(args.source), dtype=np.uint8), cv2.IMREAD_COLOR)
+    source_face = get_one_face(src_img) if src_img is not None else None
     if source_face is None:
         sys.exit(f"no face found in {args.source}")
-    timer.ms.clear()
+    providers = session_providers(pipe)
+    print(f"[bench] providers: {providers}")
 
-    result = {
-        "label": args.label,
-        "time": stamp,
-        "git": git_state(),
-        "system": system_info(),
-        "video": {"path": str(args.video), **info},
-        "source": str(args.source),
-        "settings": {
-            "provider": args.provider,
-            "det_size": args.det_size,
-            "det_interval": pipe.det_interval,
-            "many_faces": args.many_faces,
-            "mouth_mask": args.mouth_mask,
-            "poisson": args.poisson,
-            "sharpness": args.sharpness,
-            "opacity": args.opacity,
-            "enhancer": args.enhancer,
-        },
-        "session_providers": session_providers(pipe),
-        "load_s": round(load_s, 2),
-        "vram_idle_mb": gpu_idle[0] if gpu_idle else None,
-    }
-    print(f"[bench] providers: {result['session_providers']}")
-    segments = load_segments(args.video, info["fps"])
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    summaries = []
+    for video in videos:
+        info = video_info(video)
+        if not info["frames"]:
+            print(f"[bench] cannot read {video}, skipped (non-ASCII path?)")
+            continue
+        pipe.set_camera_fps(info["fps"])
+        label = f"{args.label}_{video.stem}" if len(videos) > 1 else args.label
+        out_dir = RESULTS / f"{stamp}_{label}"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        result = {
+            "label": label,
+            "time": stamp,
+            "git": git_state(),
+            "system": system_info(),
+            "video": {"path": str(video), **info},
+            "source": str(args.source),
+            "settings": {
+                "provider": args.provider,
+                "det_size": args.det_size,
+                "det_interval": pipe.det_interval,
+                "many_faces": args.many_faces,
+                "mouth_mask": args.mouth_mask,
+                "poisson": args.poisson,
+                "sharpness": args.sharpness,
+                "opacity": args.opacity,
+                "enhancer": args.enhancer,
+            },
+            "session_providers": providers,
+            "load_s": round(load_s, 2),
+            "vram_idle_mb": gpu_idle[0] if gpu_idle else None,
+            "gpu_busy_before": gpu_busy_before,
+        }
+        segments = load_segments(video, info["fps"])
+        print(f"[bench] {video.name}: {info['width']}x{info['height']} @ {info['fps']} fps,"
+              f" {info['frames']} frames", flush=True)
+        if not args.skip_speed:
+            print("[bench]   speed pass...", flush=True)
+            timer.ms.clear()
+            pipe.reset()
+            result["speed"] = speed_pass(args, video, pipe, timer, source_face)
+        if not args.skip_quality:
+            print("[bench]   quality pass...", flush=True)
+            pipe.reset()
+            result["quality"] = quality_pass(args, video, pipe, timer, source_face, out_dir, info, segments)
+        (out_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        summaries.append((result, out_dir))
 
-    if not args.skip_speed:
-        print("[bench] speed pass...", flush=True)
-        result["speed"] = speed_pass(args, pipe, timer, source_face)
-    if not args.skip_quality:
-        print("[bench] quality pass...", flush=True)
-        pipe.reset()
-        result["quality"] = quality_pass(args, pipe, timer, source_face, out_dir, info, segments)
-
-    (out_dir / "result.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    print_summary(result)
-    print(f"[bench] saved to {out_dir}")
+    for result, out_dir in summaries:
+        print_summary(result)
+        print(f"  -> {out_dir}")
 
 
 def print_summary(r: dict) -> None:
