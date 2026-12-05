@@ -104,6 +104,15 @@ class Preview:
 
         self.label = Label()
         self.label.setWindowTitle(title)
+        # The frame is scaled to the window, so the window can be any size.
+        self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.label.setMinimumSize(320, 180)
+        self.label.setStyleSheet("background: black;")
+        screen = self.app.primaryScreen().availableGeometry()
+        w = min(1280, int(screen.width() * 0.8))
+        self.label.resize(w, w * 9 // 16)
+        self._aspect = Qt.AspectRatioMode.KeepAspectRatio
+        self._smooth = Qt.TransformationMode.SmoothTransformation
         self.label.show()
         self.label.raise_()
         self.label.activateWindow()
@@ -115,7 +124,8 @@ class Preview:
         rgb = np.ascontiguousarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
         h, w = rgb.shape[:2]
         image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888)
-        self.label.setPixmap(QPixmap.fromImage(image))
+        pixmap = QPixmap.fromImage(image).scaled(self.label.size(), self._aspect, self._smooth)
+        self.label.setPixmap(pixmap)
         self.app.processEvents()
         if self.closed:
             return "esc"
