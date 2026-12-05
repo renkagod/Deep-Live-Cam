@@ -242,6 +242,22 @@ pip install onnxruntime-gpu==1.26.0
 python run.py --execution-provider cuda
 ```
 
+**TensorRT Execution Provider (Nvidia, faster)**
+
+On top of the CUDA setup above. TensorRT runs the face detector, the face
+recognizer and the swap model in fp16: the HyperSwap model itself is ~3x
+faster, a whole Live frame ~1.7x (58 -> 100 fps on an RTX 4070, 720p). The first
+start builds an engine for each model, which takes a few minutes (HyperSwap
+alone about 3); the engines are kept in `models/trt_cache`, so later starts
+take seconds. Changing the swap model or the detection size builds new ones.
+
+```bash
+pip install "tensorrt-cu12-libs>=10,<11"
+python run.py --execution-provider tensorrt
+```
+
+or `run-tensorrt.bat` on Windows.
+
 **CoreML Execution Provider (Apple Silicon)**
 
 Apple Silicon (M1 through M5) specific installation:

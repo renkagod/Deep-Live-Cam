@@ -279,7 +279,8 @@ def decode_providers(short: str) -> list[str]:
     picked = [n for n in names if short in n.replace("ExecutionProvider", "").lower()]
     if not picked:
         sys.exit(f"provider '{short}' not available, have: {names}")
-    return picked
+    from modules.platform_info import with_cuda_fallback
+    return with_cuda_fallback(picked)
 
 
 def configure_globals(args) -> None:
@@ -543,7 +544,11 @@ def main() -> None:
     swapper = pipe.fs.get_face_swapper()
     if swapper is None:
         sys.exit("face swapper failed to load")
-    swapper.session = TimedSession(swapper.session, timer, "swap_model")
+    if getattr(swapper, "_graph", None) is not None:
+        # HyperSwap on a CUDA graph runs through its io binding, not session.run
+        swapper._graph.run = timer.wrap("swap_model", swapper._graph.run)
+    else:
+        swapper.session = TimedSession(swapper.session, timer, "swap_model")
     load_s = time.perf_counter() - t0
 
     # np.fromfile + imdecode: cv2.imread can't open non-ASCII paths on Windows.

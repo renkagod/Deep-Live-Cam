@@ -22,7 +22,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "6")
 
 if sys.platform == "win32":
     _sp = Path(sys.prefix) / "Lib" / "site-packages"
-    _dirs = [_sp / "torch" / "lib"]
+    _dirs = [_sp / "torch" / "lib", _sp / "tensorrt_libs"]
     _nvidia = _sp / "nvidia"
     if _nvidia.is_dir():
         _dirs += [p / "bin" for p in _nvidia.iterdir()]

@@ -19,7 +19,7 @@ from modules.utilities import (
 )
 from modules.cluster_analysis import find_closest_centroid
 from modules.gpu_processing import gpu_gaussian_blur, gpu_sharpen, gpu_add_weighted, gpu_resize
-from modules.platform_info import OPENVINO_PROVIDER_CONFIG
+from modules.platform_info import OPENVINO_PROVIDER_CONFIG, tensorrt_provider_config
 from modules.processors.frame.hyperswap import MODELS as HYPERSWAP_MODELS, HyperSwap
 import os
 from collections import deque
@@ -243,6 +243,9 @@ def get_face_swapper() -> Any:
                 path = os.path.join(models_dir, f"{name}.onnx")
                 if os.path.exists(path):
                     update_status(f"Loading face swapper model from: {path}", NAME)
+                    if "TensorrtExecutionProvider" in modules.globals.execution_providers:
+                        update_status("TensorRT: the first load of a model builds its "
+                                      "engine, about 3 minutes; later loads take seconds.", NAME)
                     try:
                         FACE_SWAPPER = HyperSwap(path, _swap_providers())
                         update_status("Face swapper model loaded successfully.", NAME)
@@ -325,6 +328,8 @@ def _swap_providers() -> List[Any]:
                     "EnableOnSubgraphs": 1,
                 }
             ))
+        elif p == "TensorrtExecutionProvider":
+            providers_config.append(tensorrt_provider_config())
         elif p == "CUDAExecutionProvider":
             # Use bare provider — ONNX Runtime defaults are
             # fastest on modern GPUs (Blackwell/sm_120).

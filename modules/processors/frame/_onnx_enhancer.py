@@ -14,7 +14,7 @@ import numpy as np
 import onnxruntime
 
 import modules.globals
-from modules.platform_info import OPENVINO_PROVIDER_CONFIG
+from modules.platform_info import OPENVINO_PROVIDER_CONFIG, tensorrt_provider_config
 
 IS_APPLE_SILICON = platform.system() == "Darwin" and platform.machine() == "arm64"
 
@@ -22,11 +22,15 @@ IS_APPLE_SILICON = platform.system() == "Darwin" and platform.machine() == "arm6
 THREAD_SEMAPHORE = threading.Semaphore(min(max(1, (os.cpu_count() or 1)), 8))
 
 
-def build_provider_config(providers=None):
+def build_provider_config(providers=None, allow_tensorrt: bool = False):
     """Wrap raw provider name strings with optimised CUDA / CoreML options.
 
     Providers that are already ``(name, options_dict)`` tuples are passed
     through unchanged.  Non-CUDA providers are left as bare strings.
+
+    TensorRT is used only where the caller asks for it (face analyser, swap
+    model); other sessions skip it and run on the CUDA provider that follows
+    it, so enabling an enhancer mid-Live doesn't stall on an engine build.
     """
     if providers is None:
         providers = modules.globals.execution_providers
@@ -36,6 +40,9 @@ def build_provider_config(providers=None):
         if isinstance(p, tuple):
             # Already configured – pass through
             config.append(p)
+        elif p == "TensorrtExecutionProvider":
+            if allow_tensorrt:
+                config.append(tensorrt_provider_config())
         elif p == "CUDAExecutionProvider":
             # Use bare provider — ONNX Runtime's defaults are fastest on
             # modern GPUs (Blackwell/sm_120).  Custom options like

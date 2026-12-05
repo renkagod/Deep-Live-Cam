@@ -51,7 +51,7 @@ def get_face_analyser() -> Any:
                 from modules.model_downloader import ensure_insightface_pack
 
                 ensure_insightface_pack('buffalo_l')
-                providers = build_provider_config()
+                providers = build_provider_config(allow_tensorrt=True)
                 analyser = insightface.app.FaceAnalysis(
                     name='buffalo_l',
                     providers=providers,

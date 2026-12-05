@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import platform as _platform
 import sys
+from pathlib import Path
 from typing import List, Tuple
 
 IS_WINDOWS: bool = _platform.system() == "Windows"
@@ -49,6 +50,36 @@ OPENVINO_PROVIDER_CONFIG = (
     "OpenVINOExecutionProvider",
     {"device_type": "AUTO:GPU,NPU,CPU"},
 )
+
+# TensorRT builds an engine per model the first time it sees it (minutes for
+# the 400 MB HyperSwap models) and keeps it here, so later starts load in
+# seconds. fp16 differs from CUDA fp32 by ~0.05/255 per pixel on HyperSwap.
+TRT_CACHE_DIR = str(Path(__file__).resolve().parent.parent / "models" / "trt_cache")
+
+
+def with_cuda_fallback(providers: List[str]) -> List[str]:
+    """TensorRT runs only the nodes it supports and hands the rest to the
+    next provider; put CUDA right after it so that isn't the CPU."""
+    trt, cuda = "TensorrtExecutionProvider", "CUDAExecutionProvider"
+    if trt in providers and cuda not in providers and cuda in ONNX_PROVIDERS:
+        providers = list(providers)
+        providers.insert(providers.index(trt) + 1, cuda)
+    return providers
+
+
+def tensorrt_provider_config(cuda_graph: bool = False) -> Tuple[str, dict]:
+    """TensorRT EP options. ``cuda_graph`` only for sessions run through a
+    fixed io binding (CUDA graphs replay the same device buffers)."""
+    opts = {
+        "trt_fp16_enable": True,
+        "trt_engine_cache_enable": True,
+        "trt_engine_cache_path": TRT_CACHE_DIR,
+        "trt_timing_cache_enable": True,
+        "trt_timing_cache_path": TRT_CACHE_DIR,
+    }
+    if cuda_graph:
+        opts["trt_cuda_graph_enable"] = True
+    return ("TensorrtExecutionProvider", opts)
 
 
 def camera_backends() -> List[Tuple[int, int]]:

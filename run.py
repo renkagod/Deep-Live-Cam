@@ -24,6 +24,10 @@ if sys.platform == "win32":
                 _bin_dir = os.path.join(_nvidia_dir, _pkg, "bin")
                 if os.path.isdir(_bin_dir):
                     _candidate_dirs.append(_bin_dir)
+        # TensorRT (pip install tensorrt-cu12-libs) for --execution-provider tensorrt
+        _trt_libs = os.path.join(_sp, "tensorrt_libs")
+        if os.path.isdir(_trt_libs):
+            _candidate_dirs.append(_trt_libs)
         for _d in _candidate_dirs:
             os.environ["PATH"] = _d + os.pathsep + os.environ["PATH"]
             try:
