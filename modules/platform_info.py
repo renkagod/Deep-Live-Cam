@@ -67,16 +67,20 @@ def with_cuda_fallback(providers: List[str]) -> List[str]:
     return providers
 
 
-def tensorrt_provider_config(cuda_graph: bool = False) -> Tuple[str, dict]:
+def tensorrt_provider_config(cuda_graph: bool = False, fp16: bool = True) -> Tuple[str, dict]:
     """TensorRT EP options. ``cuda_graph`` only for sessions run through a
-    fixed io binding (CUDA graphs replay the same device buffers)."""
+    fixed io binding (CUDA graphs replay the same device buffers). ``fp16``
+    off for models that break in half precision; their engines get their own
+    cache prefix so an fp16 engine of the same model is never picked up."""
     opts = {
-        "trt_fp16_enable": True,
+        "trt_fp16_enable": fp16,
         "trt_engine_cache_enable": True,
         "trt_engine_cache_path": TRT_CACHE_DIR,
         "trt_timing_cache_enable": True,
         "trt_timing_cache_path": TRT_CACHE_DIR,
     }
+    if not fp16:
+        opts["trt_engine_cache_prefix"] = "fp32"
     if cuda_graph:
         opts["trt_cuda_graph_enable"] = True
     return ("TensorrtExecutionProvider", opts)

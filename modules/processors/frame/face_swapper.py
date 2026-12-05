@@ -280,7 +280,10 @@ def get_face_swapper() -> Any:
 
             update_status(f"Loading face swapper model from: {model_path}", NAME)
             try:
-                providers_config = _swap_providers()
+                # inswapper in fp16 TensorRT returns the target face almost
+                # unchanged (bench: identity 0.85 on CUDA -> 0.05), so its
+                # engine is built in fp32.
+                providers_config = _swap_providers(fp16=False)
                 FACE_SWAPPER = insightface.model_zoo.get_model(
                     model_path,
                     providers=providers_config,
@@ -313,7 +316,7 @@ def set_swap_model(name: str) -> None:
     threading.Thread(target=get_face_swapper, daemon=True).start()
 
 
-def _swap_providers() -> List[Any]:
+def _swap_providers(fp16: bool = True) -> List[Any]:
     providers_config = []
     for p in modules.globals.execution_providers:
         if p == "CoreMLExecutionProvider" and IS_APPLE_SILICON:
@@ -329,7 +332,7 @@ def _swap_providers() -> List[Any]:
                 }
             ))
         elif p == "TensorrtExecutionProvider":
-            providers_config.append(tensorrt_provider_config())
+            providers_config.append(tensorrt_provider_config(fp16=fp16))
         elif p == "CUDAExecutionProvider":
             # Use bare provider — ONNX Runtime defaults are
             # fastest on modern GPUs (Blackwell/sm_120).
