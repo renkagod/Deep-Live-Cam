@@ -62,6 +62,7 @@ face_swapper_enabled: bool = True # General toggle for the swapper processor
 # HyperSwap file falls back to inswapper_128.
 swap_model: str = "hyperswap_1b_256"
 swap_mask: str = "both"           # paste mask: ellipse, model (HyperSwap's own mask) or both
+colour_match: bool = True        # give the swapped face the frame's colour and lighting (_match_colour)
 opacity: float = 1.0              # Blend factor for the swapped face (0.0-1.0)
 sharpness: float = 0.0            # Sharpness enhancement for swapped face (0.0-1.0+)
 

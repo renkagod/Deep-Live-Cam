@@ -58,5 +58,7 @@
     "Ellipse": "Эллипс",
     "Cleanest: the ellipse trims the model's stray smudges, and the model's own mask keeps a hand in front of the face visible.": "Самый чистый вариант: эллипс срезает лишние пятна модели, а маска модели не закрашивает руку перед лицом.",
     "HyperSwap's own face mask: a hand in front of the face stays a hand, but dark brow or hair smudges can show on the forehead.": "Собственная маска HyperSwap: рука перед лицом остаётся рукой, но на лбу могут проступать тёмные пятна от бровей или волос.",
-    "Fixed oval: paints lips over a hand covering the mouth and can carry the source's hair onto the forehead.": "Фиксированный овал: рисует губы поверх руки у рта и может переносить волосы с фото на лоб."
+    "Fixed oval: paints lips over a hand covering the mouth and can carry the source's hair onto the forehead.": "Фиксированный овал: рисует губы поверх руки у рта и может переносить волосы с фото на лоб.",
+    "Match colour to the frame": "Подгонять цвет под кадр",
+    "Give the swapped face the colour and lighting of your face in the frame, so it doesn't look brighter or pinker than the room, above all in the dark and in monitor light. Costs under 1 ms.": "Лицо берёт цвет и освещение твоего лица в кадре и не выглядит светлее или розовее комнаты, особенно в темноте и при свете монитора. Стоит меньше 1 мс."
 }

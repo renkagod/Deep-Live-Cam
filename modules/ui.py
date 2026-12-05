@@ -373,6 +373,7 @@ def save_switch_states():
         "det_size": modules.globals.det_size,
         "swap_model": modules.globals.swap_model,
         "swap_mask": modules.globals.swap_mask,
+        "colour_match": modules.globals.colour_match,
     }
     try:
         with open("switch_states.json", "w") as f:
@@ -419,6 +420,8 @@ def load_switch_states():
             modules.globals.swap_model = state["swap_model"]
         if state.get("swap_mask") in dict(SWAP_MASKS):
             modules.globals.swap_mask = state["swap_mask"]
+        if isinstance(state.get("colour_match"), bool):
+            modules.globals.colour_match = state["colour_match"]
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError):
@@ -756,6 +759,17 @@ class MainWindow(QMainWindow):
         self._swap_hint.setObjectName("hintLabel")
         self._swap_hint.setWordWrap(True)
         grid.addWidget(self._swap_hint, 2, 0, 1, 2)
+
+        self.sw_colour_match = _Switch(
+            _("Match colour to the frame"), modules.globals.colour_match,
+            _("Give the swapped face the colour and lighting of your face in the "
+              "frame, so it doesn't look brighter or pinker than the room, "
+              "above all in the dark and in monitor light. Costs under 1 ms."),
+        )
+        self.sw_colour_match.toggled.connect(
+            lambda v: (setattr(modules.globals, "colour_match", v), save_switch_states())
+        )
+        grid.addWidget(self.sw_colour_match, 3, 0, 1, 2)
         grid.setColumnStretch(1, 1)
         self._update_swap_hint()
         return card
