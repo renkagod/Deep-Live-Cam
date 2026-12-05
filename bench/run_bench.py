@@ -292,6 +292,8 @@ def configure_globals(args) -> None:
     G.sharpness = args.sharpness
     G.opacity = args.opacity
     G.det_size = args.det_size
+    G.swap_model = args.swap_model
+    G.swap_mask = args.swap_mask
     G.headless = True
 
 
@@ -505,6 +507,10 @@ def main() -> None:
     p.add_argument("--poisson", action="store_true")
     p.add_argument("--sharpness", type=float, default=0.0)
     p.add_argument("--opacity", type=float, default=1.0)
+    p.add_argument("--swap-model", default="inswapper_128",
+                   choices=["inswapper_128", "hyperswap_1a_256", "hyperswap_1b_256", "hyperswap_1c_256"])
+    p.add_argument("--swap-mask", default="ellipse", choices=["ellipse", "model", "both"],
+                   help="paste mask for HyperSwap: ellipse, the model's own mask, or both")
     p.add_argument("--enhancer", choices=["none", *ENHANCERS], default="none")
     p.add_argument("--id-every", type=int, default=5, help="identity score every N frames")
     p.add_argument("--skip-speed", action="store_true")
@@ -568,6 +574,8 @@ def main() -> None:
             "source": str(args.source),
             "settings": {
                 "provider": args.provider,
+                "swap_model": args.swap_model,
+                "swap_mask": args.swap_mask,
                 "det_size": args.det_size,
                 "det_interval": pipe.det_interval,
                 "many_faces": args.many_faces,

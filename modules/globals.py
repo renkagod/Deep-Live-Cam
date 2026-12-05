@@ -58,6 +58,10 @@ fp_ui: Dict[str, bool] = {"face_enhancer": False, "face_enhancer_gpen256": False
 
 # Face Swapper Specific Options
 face_swapper_enabled: bool = True # General toggle for the swapper processor
+# hyperswap_1a_256 / 1b / 1c (FaceFusion, 256 px) or inswapper_128; a missing
+# HyperSwap file falls back to inswapper_128.
+swap_model: str = "hyperswap_1b_256"
+swap_mask: str = "ellipse"        # paste mask: ellipse, model (HyperSwap's own mask) or both
 opacity: float = 1.0              # Blend factor for the swapped face (0.0-1.0)
 sharpness: float = 0.0            # Sharpness enhancement for swapped face (0.0-1.0+)
 

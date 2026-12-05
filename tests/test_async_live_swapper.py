@@ -82,7 +82,7 @@ class AsyncLiveSwapperTest(unittest.TestCase):
         self.loaded_on = []
         modules.globals.execution_providers = ["CPUExecutionProvider"]
 
-        def fake_paste(frame, bgr_fake, M, _target_face):
+        def fake_paste(frame, bgr_fake, M, _target_face, _model_mask=None):
             self.pasted.append((int(bgr_fake[64, 64, 0]), M))
             return frame
 
@@ -211,11 +211,12 @@ class AsyncLiveSwapperTest(unittest.TestCase):
         model = _FakeSwapper()
         model.session = _SpyAdapter(underlying)
 
-        out = face_swapper._swap_aligned_face(
+        out, mask = face_swapper._swap_aligned_face(
             model, _source(), np.zeros((128, 128, 3), dtype=np.uint8)
         )
 
         self.assertEqual(out.shape, (128, 128, 3))
+        self.assertIsNone(mask, "inswapper has no face mask")
         self.assertEqual(len(underlying.inputs), 1, "plain session was not used")
 
     def test_swap_never_loads_the_model_itself(self):

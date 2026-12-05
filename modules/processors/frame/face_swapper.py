@@ -20,6 +20,7 @@ from modules.utilities import (
 from modules.cluster_analysis import find_closest_centroid
 from modules.gpu_processing import gpu_gaussian_blur, gpu_sharpen, gpu_add_weighted, gpu_resize
 from modules.platform_info import OPENVINO_PROVIDER_CONFIG
+from modules.processors.frame.hyperswap import MODELS as HYPERSWAP_MODELS, HyperSwap
 import os
 from collections import deque
 import time
@@ -237,6 +238,19 @@ def get_face_swapper() -> Any:
 
     with THREAD_LOCK:
         if FACE_SWAPPER is None:
+            name = getattr(modules.globals, "swap_model", "inswapper_128")
+            if name in HYPERSWAP_MODELS:
+                path = os.path.join(models_dir, f"{name}.onnx")
+                if os.path.exists(path):
+                    update_status(f"Loading face swapper model from: {path}", NAME)
+                    try:
+                        FACE_SWAPPER = HyperSwap(path, _swap_providers())
+                        update_status("Face swapper model loaded successfully.", NAME)
+                        return FACE_SWAPPER
+                    except Exception as e:
+                        update_status(f"Error loading {name}: {e}, using inswapper_128", NAME)
+                else:
+                    update_status(f"{name}.onnx not found in {models_dir}, using inswapper_128", NAME)
             # Prefer FP16 on GPUs with Tensor Cores (Turing+) — half the
             # memory bandwidth, faster inference.  Fall back to FP32 for
             # older GPUs (e.g. GTX 16xx) where FP16 can produce NaN.
@@ -263,28 +277,7 @@ def get_face_swapper() -> Any:
 
             update_status(f"Loading face swapper model from: {model_path}", NAME)
             try:
-                providers_config = []
-                for p in modules.globals.execution_providers:
-                    if p == "CoreMLExecutionProvider" and IS_APPLE_SILICON:
-                        # Enhanced CoreML configuration for M1-M5
-                        providers_config.append((
-                            "CoreMLExecutionProvider",
-                            {
-                                "ModelFormat": "MLProgram",
-                                "MLComputeUnits": "ALL",  # Use Neural Engine + GPU + CPU
-                                "SpecializationStrategy": "FastPrediction",
-                                "AllowLowPrecisionAccumulationOnGPU": 1,
-                                "EnableOnSubgraphs": 1,
-                            }
-                        ))
-                    elif p == "CUDAExecutionProvider":
-                        # Use bare provider — ONNX Runtime defaults are
-                        # fastest on modern GPUs (Blackwell/sm_120).
-                        providers_config.append(p)
-                    elif p == "OpenVINOExecutionProvider":
-                        providers_config.append(OPENVINO_PROVIDER_CONFIG)
-                    else:
-                        providers_config.append(p)
+                providers_config = _swap_providers()
                 FACE_SWAPPER = insightface.model_zoo.get_model(
                     model_path,
                     providers=providers_config,
@@ -302,6 +295,40 @@ def get_face_swapper() -> Any:
                 FACE_SWAPPER = None
                 return None
     return FACE_SWAPPER
+
+
+def _swap_providers() -> List[Any]:
+    providers_config = []
+    for p in modules.globals.execution_providers:
+        if p == "CoreMLExecutionProvider" and IS_APPLE_SILICON:
+            # Enhanced CoreML configuration for M1-M5
+            providers_config.append((
+                "CoreMLExecutionProvider",
+                {
+                    "ModelFormat": "MLProgram",
+                    "MLComputeUnits": "ALL",  # Use Neural Engine + GPU + CPU
+                    "SpecializationStrategy": "FastPrediction",
+                    "AllowLowPrecisionAccumulationOnGPU": 1,
+                    "EnableOnSubgraphs": 1,
+                }
+            ))
+        elif p == "CUDAExecutionProvider":
+            # Use bare provider — ONNX Runtime defaults are
+            # fastest on modern GPUs (Blackwell/sm_120).
+            providers_config.append(p)
+        elif p == "OpenVINOExecutionProvider":
+            providers_config.append(OPENVINO_PROVIDER_CONFIG)
+        else:
+            providers_config.append(p)
+    return providers_config
+
+
+def _align_target(face_swapper: Any, frame: Frame, kps: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Aligned crop for the loaded model: HyperSwap and inswapper use
+    different templates."""
+    if isinstance(face_swapper, HyperSwap):
+        return face_swapper.align(frame, kps)
+    return face_align.norm_crop2(frame, kps, face_swapper.input_size[0])
 
 
 _HAS_TORCH_CUDA = False
@@ -339,7 +366,8 @@ def _get_soft_alpha(size: int) -> np.ndarray:
         axes = (int(size * 0.44), int(size * 0.44))
         mask = np.zeros((size, size), dtype=np.uint8)
         cv2.ellipse(mask, center, axes, 0, 0, 360, 255, -1)
-        mask = cv2.GaussianBlur(mask, (31, 31), 12)
+        # Feather tuned at 128 px (inswapper); scale it for 256 px models.
+        mask = cv2.GaussianBlur(mask, (0, 0), 12.0 * size / 128.0)
         _paste_cache['soft_alpha'] = mask  # uint8 [0, 255] — blended via cv2 SIMD ops
         _paste_cache['alpha_size'] = size
     return _paste_cache['soft_alpha']
@@ -449,7 +477,23 @@ def _cuda_graph_swap_inference(blob: np.ndarray, latent: np.ndarray) -> np.ndarr
         return cg['io_binding'].get_outputs()[0].numpy()
 
 
-def _fast_paste_back(target_img: Frame, bgr_fake: np.ndarray, aimg: np.ndarray, M: np.ndarray) -> Frame:
+def _paste_alpha(size: int, model_mask: Optional[np.ndarray]) -> np.ndarray:
+    """uint8 alpha in aligned space: the feathered ellipse, the swap model's
+    own face mask (HyperSwap), or both (globals.swap_mask)."""
+    alpha = _get_soft_alpha(size)
+    if model_mask is None:
+        return alpha
+    mode = getattr(modules.globals, "swap_mask", "ellipse")
+    if mode == "ellipse":
+        return alpha
+    m = (model_mask * 255.0).astype(np.uint8)
+    if m.shape[0] != size:
+        m = cv2.resize(m, (size, size), interpolation=cv2.INTER_LINEAR)
+    return m if mode == "model" else cv2.min(alpha, m)
+
+
+def _fast_paste_back(target_img: Frame, bgr_fake: np.ndarray, aimg: np.ndarray, M: np.ndarray,
+                     model_mask: Optional[np.ndarray] = None) -> Frame:
     """Paste bgr_fake back onto target_img via the inverse affine of M.
 
     Restricts work to the face bbox in output coordinates and warps a
@@ -487,7 +531,7 @@ def _fast_paste_back(target_img: Frame, bgr_fake: np.ndarray, aimg: np.ndarray, 
     IM_crop[1, 2] -= y1p
     crop_w, crop_h = x2p - x1p, y2p - y1p
 
-    soft_alpha = _get_soft_alpha(face_h)
+    soft_alpha = _paste_alpha(face_h, model_mask)
     bgr_fake_crop = cv2.warpAffine(bgr_fake, IM_crop, (crop_w, crop_h), borderMode=cv2.BORDER_REPLICATE)
     alpha_crop = cv2.warpAffine(soft_alpha, IM_crop, (crop_w, crop_h), borderValue=0)
 
@@ -534,29 +578,32 @@ def swap_face(source_face: Face, target_face: Face, temp_frame: Frame) -> Frame:
             frame = np.ascontiguousarray(frame)
 
         # Use paste_back=False and our optimized paste-back
+        def run():
+            if isinstance(face_swapper, HyperSwap):
+                return face_swapper.swap(frame, target_face, source_face)
+            return (*face_swapper.get(frame, target_face, source_face, paste_back=False), None)
+
         if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):
             with modules.globals.dml_lock:
-                bgr_fake, M = face_swapper.get(
-                    frame, target_face, source_face, paste_back=False
-                )
+                bgr_fake, M, model_mask = run()
         else:
-            bgr_fake, M = face_swapper.get(
-                frame, target_face, source_face, paste_back=False
-            )
+            bgr_fake, M, model_mask = run()
     except Exception as e:
         print(f"Error during face swap: {e}")
         return temp_frame
 
     if not isinstance(bgr_fake, np.ndarray):
         return temp_frame
-    return paste_swapped_face(temp_frame, bgr_fake, M, target_face)
+    return paste_swapped_face(temp_frame, bgr_fake, M, target_face, model_mask)
 
 
-def paste_swapped_face(temp_frame: Frame, bgr_fake: np.ndarray, M: np.ndarray, target_face: Face) -> Frame:
+def paste_swapped_face(temp_frame: Frame, bgr_fake: np.ndarray, M: np.ndarray, target_face: Face,
+                       model_mask: Optional[np.ndarray] = None) -> Frame:
     """Paste the swap model's aligned output back onto ``temp_frame``.
 
     ``M`` is the alignment of ``target_face`` in ``temp_frame``. The mouth
     mask, Poisson blend and opacity settings are applied here.
+    ``model_mask`` is the swap model's own face mask, if it has one.
     """
     # _fast_paste_back writes in-place on the GPU path.  Only copy when
     # mouth_mask or opacity < 1 need an unmodified original.
@@ -586,7 +633,7 @@ def paste_swapped_face(temp_frame: Frame, bgr_fake: np.ndarray, M: np.ndarray, t
         _face_size = bgr_fake.shape[0]
         _aimg_dummy = np.empty((_face_size, _face_size, 3), dtype=np.uint8)
 
-        swapped_frame = _fast_paste_back(temp_frame, bgr_fake, _aimg_dummy, M)
+        swapped_frame = _fast_paste_back(temp_frame, bgr_fake, _aimg_dummy, M, model_mask)
 
     except Exception as e:
         print(f"Error during face swap: {e}")
@@ -693,7 +740,7 @@ class AsyncLiveSwapper:
 
         try:
             kps = np.asarray(target_face.kps, dtype=np.float32)
-            aimg, M = face_align.norm_crop2(frame, kps, face_swapper.input_size[0])
+            aimg, M = _align_target(face_swapper, frame, kps)
         except Exception as e:
             print(f"Error during face swap: {e}")
             return frame
@@ -708,7 +755,7 @@ class AsyncLiveSwapper:
         # A result made for a previous source image must not be pasted.
         if result is None or result[0] is not source_face:
             return frame
-        return paste_swapped_face(frame, result[1], M, target_face)
+        return paste_swapped_face(frame, result[1], M, target_face, result[2])
 
     def clear(self) -> None:
         """Forget the current result and any waiting crop, e.g. because the
@@ -755,15 +802,15 @@ class AsyncLiveSwapper:
                 if generation != self._generation:
                     continue
             try:
-                bgr_fake = _swap_aligned_face(face_swapper, source_face, aimg)
+                bgr_fake, model_mask = _swap_aligned_face(face_swapper, source_face, aimg)
             except Exception as e:
                 print(f"Error during face swap: {e}")
-                bgr_fake = None
+                bgr_fake, model_mask = None, None
             with self._lock:
                 if generation == self._generation:
                     # After a failed inference show the unswapped frame, as
                     # swap_face() does, instead of freezing the last result.
-                    self._result = None if bgr_fake is None else (source_face, bgr_fake)
+                    self._result = None if bgr_fake is None else (source_face, bgr_fake, model_mask)
 
 
 def _put_latest(jobs: queue.Queue, job: Any) -> None:
@@ -779,12 +826,19 @@ def _put_latest(jobs: queue.Queue, job: Any) -> None:
                 pass
 
 
-def _swap_aligned_face(face_swapper: Any, source_face: Face, aimg: np.ndarray) -> np.ndarray:
+def _swap_aligned_face(face_swapper: Any, source_face: Face, aimg: np.ndarray
+                       ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     """Run the swap model on an already aligned crop, as INSwapper.get() does.
+    Returns the swapped crop and the model's face mask (HyperSwap only).
 
     Mirrors insightface 0.7.3's aligned-face path (blob, emap projection,
     session.run); keep this in step if the pinned insightface version changes.
     """
+    if isinstance(face_swapper, HyperSwap):
+        if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):
+            with modules.globals.dml_lock:
+                return face_swapper.swap_aligned(aimg, source_face)
+        return face_swapper.swap_aligned(aimg, source_face)
     blob = cv2.dnn.blobFromImage(
         aimg,
         1.0 / face_swapper.input_std,
@@ -809,7 +863,7 @@ def _swap_aligned_face(face_swapper: Any, source_face: Face, aimg: np.ndarray) -
     else:
         pred = session.run(face_swapper.output_names, inputs)[0]
     bgr_fake = np.clip(255 * pred.transpose((0, 2, 3, 1))[0], 0, 255).astype(np.uint8)
-    return np.ascontiguousarray(bgr_fake[:, :, ::-1])
+    return np.ascontiguousarray(bgr_fake[:, :, ::-1]), None
 
 
 # --- START: Mac M1-M5 Optimized Face Detection ---
