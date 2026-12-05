@@ -47,10 +47,7 @@
     "Paste mask:": "Маска вставки:",
     "file not found": "нет файла",
     "Loading swap model:": "Загружается модель:",
-    "HyperSwap 1B (default)": "HyperSwap 1B (по умолчанию)",
     "inswapper 128 (original)": "inswapper 128 (оригинал)",
-    "Best in monitor light: natural skin and lip colour. In bright room light it can leave dark brow-like smudges on the forehead.": "Лучше всех при свете монитора: естественный цвет кожи и губ. При ярком свете в комнате может оставлять на лбу тёмные пятна, похожие на брови.",
-    "Best in bright room light and in the dark: cleanest forehead, least flicker. In monitor light the lips get a purple edge and the brows and top of the forehead look darker.": "Лучше всех при ярком свете в комнате и в темноте: самый чистый лоб, меньше всего мерцания. При свете монитора край губ уходит в фиолетовый, брови и верх лба темнее.",
     "Flickers the most of the three HyperSwap models.": "Мерцает сильнее остальных HyperSwap.",
     "The original 128 px model: blurrier, slower and flickers more than HyperSwap. Uses the ellipse mask whatever is chosen below.": "Исходная модель 128 px: мыльнее, медленнее и мерцает сильнее HyperSwap. Всегда работает с эллипсом, что бы ни было выбрано ниже.",
     "Ellipse + model mask (default)": "Эллипс + маска модели (по умолчанию)",
@@ -62,5 +59,9 @@
     "Match colour to the frame": "Подгонять цвет под кадр",
     "Give the swapped face the colour and lighting of your face in the frame, so it doesn't look brighter or pinker than the room, above all in the dark and in monitor light. Costs under 1 ms.": "Лицо берёт цвет и освещение твоего лица в кадре и не выглядит светлее или розовее комнаты, особенно в темноте и при свете монитора. Стоит меньше 1 мс.",
     "Smooth face tracking": "Сглаживать слежение за лицом",
-    "Steadies the swapped face: detector jitter of a pixel or two (worse in the dark) no longer shakes it, while it still follows head moves. Turn off if the face seems to trail fast moves.": "Успокаивает лицо: дрожание детектора на пиксель-два (в темноте сильнее) его больше не трясёт, а за движениями головы оно всё равно следует. Выключи, если лицо отстаёт при резких движениях."
+    "Steadies the swapped face: detector jitter of a pixel or two (worse in the dark) no longer shakes it, while it still follows head moves. Turn off if the face seems to trail fast moves.": "Успокаивает лицо: дрожание детектора на пиксель-два (в темноте сильнее) его больше не трясёт, а за движениями головы оно всё равно следует. Выключи, если лицо отстаёт при резких движениях.",
+    "HyperSwap 1A (default)": "HyperSwap 1A (по умолчанию)",
+    "HyperSwap 1B": "HyperSwap 1B",
+    "Holds the source face best, cleanest forehead, least flicker in room light and in the dark. Its lips come out pinker in monitor light; colour matching evens that out.": "Лучше всех держит лицо с фото, самый чистый лоб, меньше всего мерцает при свете в комнате и в темноте. При свете монитора губы розовее, подгонка цвета это выравнивает.",
+    "Natural colour even without colour matching, but with some source photos it keeps your own face in part of the frames (a quarter of them in monitor light in one test), and in bright room light it can leave dark brow-like smudges on the forehead.": "Естественный цвет даже без подгонки, но с некоторыми фото на части кадров оставляет твоё собственное лицо (в одном тесте при свете монитора на четверти кадров), а при ярком свете в комнате может оставлять на лбу тёмные пятна, похожие на брови."
 }

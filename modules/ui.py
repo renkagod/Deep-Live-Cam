@@ -94,13 +94,15 @@ ROOT_WIDTH = 640
 # of light (bench/), so they say where each option looks best and what goes
 # wrong with it.
 SWAP_MODELS = [
-    ("hyperswap_1b_256", ("HyperSwap 1B (default)",
-        "Best in monitor light: natural skin and lip colour. In bright room "
-        "light it can leave dark brow-like smudges on the forehead.")),
-    ("hyperswap_1a_256", ("HyperSwap 1A",
-        "Best in bright room light and in the dark: cleanest forehead, least "
-        "flicker. In monitor light the lips get a purple edge and the brows "
-        "and top of the forehead look darker.")),
+    ("hyperswap_1a_256", ("HyperSwap 1A (default)",
+        "Holds the source face best, cleanest forehead, least flicker in room "
+        "light and in the dark. Its lips come out pinker in monitor light; "
+        "colour matching evens that out.")),
+    ("hyperswap_1b_256", ("HyperSwap 1B",
+        "Natural colour even without colour matching, but with some source "
+        "photos it keeps your own face in part of the frames (a quarter of "
+        "them in monitor light in one test), and in bright room light it can "
+        "leave dark brow-like smudges on the forehead.")),
     ("hyperswap_1c_256", ("HyperSwap 1C",
         "Flickers the most of the three HyperSwap models.")),
     ("inswapper_128", ("inswapper 128 (original)",

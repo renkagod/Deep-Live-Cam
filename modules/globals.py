@@ -61,7 +61,7 @@ fp_ui: Dict[str, bool] = {"face_enhancer": False, "face_enhancer_gpen256": False
 face_swapper_enabled: bool = True # General toggle for the swapper processor
 # hyperswap_1a_256 / 1b / 1c (FaceFusion, 256 px) or inswapper_128; a missing
 # HyperSwap file falls back to inswapper_128.
-swap_model: str = "hyperswap_1b_256"
+swap_model: str = "hyperswap_1a_256"
 swap_mask: str = "both"           # paste mask: ellipse, model (HyperSwap's own mask) or both
 colour_match: bool = True        # give the swapped face the frame's colour and lighting (_match_colour)
 opacity: float = 1.0              # Blend factor for the swapped face (0.0-1.0)
