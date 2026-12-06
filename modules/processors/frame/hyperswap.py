@@ -99,14 +99,15 @@ class HyperSwap:
         if self._graph is None:
             self.session = ort.InferenceSession(model_path, providers=providers)
 
-    def align(self, img: Frame, kps: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """Aligned 256x256 crop and the frame -> crop affine matrix."""
+    def align(self, img: Frame, kps: np.ndarray, boost: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+        """Aligned crop (256 * boost square) and the frame -> crop affine matrix."""
         kps = np.asarray(kps, dtype=np.float32)
         # RANSAC with a huge threshold keeps every point: a plain least
         # squares similarity fit, as FaceFusion does.
-        M = cv2.estimateAffinePartial2D(kps, self._template, method=cv2.RANSAC,
+        M = cv2.estimateAffinePartial2D(kps, self._template * boost, method=cv2.RANSAC,
                                         ransacReprojThreshold=100)[0]
-        aimg = cv2.warpAffine(img, M, self.input_size, borderMode=cv2.BORDER_REPLICATE,
+        size = (self.input_size[0] * boost, self.input_size[1] * boost)
+        aimg = cv2.warpAffine(img, M, size, borderMode=cv2.BORDER_REPLICATE,
                               flags=cv2.INTER_AREA)
         return aimg, M
 
@@ -124,8 +125,25 @@ class HyperSwap:
         bgr = np.clip(rgb[:, :, ::-1], 0, 255).astype(np.uint8)
         return np.ascontiguousarray(bgr), np.clip(mask[0, 0], 0.0, 1.0)
 
-    def swap(self, img: Frame, target_face: Face, source_face: Face
+    def swap(self, img: Frame, target_face: Face, source_face: Face, boost: int = 1
              ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        aimg, M = self.align(img, target_face.kps)
-        bgr, mask = self.swap_aligned(aimg, source_face)
+        """Swapped crop, its affine matrix and the model's mask.
+
+        ``boost`` > 1 is FaceFusion's pixel boost: the crop is taken at
+        256 * boost and split into boost^2 interleaved 256 px crops (every
+        boost-th pixel, each a whole face), each is swapped, and the results
+        are woven back together, so the face keeps more of the camera's
+        resolution at boost^2 times the model's cost.
+        """
+        aimg, M = self.align(img, target_face.kps, boost)
+        if boost == 1:
+            bgr, mask = self.swap_aligned(aimg, source_face)
+            return bgr, M, mask
+        bgr = np.empty_like(aimg)
+        mask = np.empty(aimg.shape[:2], np.float32)
+        for i in range(boost):
+            for j in range(boost):
+                b, m = self.swap_aligned(np.ascontiguousarray(aimg[i::boost, j::boost]), source_face)
+                bgr[i::boost, j::boost] = b
+                mask[i::boost, j::boost] = m
         return bgr, M, mask

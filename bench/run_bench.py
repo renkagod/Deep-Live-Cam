@@ -335,6 +335,7 @@ def configure_globals(args) -> None:
     G.swap_model = args.swap_model
     G.swap_mask = args.swap_mask
     G.colour_match = args.colour_match == "on"
+    G.pixel_boost = args.pixel_boost
     G.headless = True
 
 
@@ -566,6 +567,7 @@ def main() -> None:
                    choices=["inswapper_128", "hyperswap_1a_256", "hyperswap_1b_256", "hyperswap_1c_256"])
     p.add_argument("--swap-mask", default="ellipse", choices=["ellipse", "model", "both"],
                    help="paste mask for HyperSwap: ellipse, the model's own mask, or both")
+    p.add_argument("--pixel-boost", action="store_true", help="HyperSwap at 512 px as 4 interleaved 256 px swaps")
     p.add_argument("--colour-match", default="off", choices=["off", "on"],
                    help="match the swapped face colour to the frame")
     p.add_argument("--enhancer", choices=["none", *ENHANCERS], default="none")
@@ -642,6 +644,7 @@ def main() -> None:
                 "swap_model": args.swap_model,
                 "swap_mask": args.swap_mask,
                 "colour_match": args.colour_match,
+                "pixel_boost": args.pixel_boost,
                 "det_size": args.det_size,
                 "det_interval": pipe.det_interval,
                 "smooth": args.smooth,

@@ -631,7 +631,8 @@ def swap_face(source_face: Face, target_face: Face, temp_frame: Frame) -> Frame:
         # Use paste_back=False and our optimized paste-back
         def run():
             if isinstance(face_swapper, HyperSwap):
-                return face_swapper.swap(frame, target_face, source_face)
+                boost = 2 if getattr(modules.globals, "pixel_boost", False) else 1
+                return face_swapper.swap(frame, target_face, source_face, boost)
             return (*face_swapper.get(frame, target_face, source_face, paste_back=False), None)
 
         if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):

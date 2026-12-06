@@ -393,6 +393,7 @@ def save_switch_states():
         "swap_model": modules.globals.swap_model,
         "swap_mask": modules.globals.swap_mask,
         "colour_match": modules.globals.colour_match,
+        "pixel_boost": modules.globals.pixel_boost,
     }
     try:
         with open("switch_states.json", "w") as f:
@@ -445,6 +446,8 @@ def load_switch_states():
             modules.globals.swap_mask = state["swap_mask"]
         if isinstance(state.get("colour_match"), bool):
             modules.globals.colour_match = state["colour_match"]
+        if isinstance(state.get("pixel_boost"), bool):
+            modules.globals.pixel_boost = state["pixel_boost"]
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError):
@@ -869,6 +872,18 @@ class MainWindow(QMainWindow):
             lambda v: (setattr(modules.globals, "colour_match", v), save_switch_states())
         )
         grid.addWidget(self.sw_colour_match, 3, 0, 1, 2)
+
+        self.sw_pixel_boost = _Switch(
+            _("Sharper face (pixel boost)"), modules.globals.pixel_boost,
+            _("HyperSwap works on a 512 px face as four 256 px passes: a bit "
+              "sharper eyes and edges, slightly less flicker. Four times the "
+              "model's work: worth it for video files; in Live about 37 fps "
+              "with TensorRT on an RTX 4070, too slow on CUDA."),
+        )
+        self.sw_pixel_boost.toggled.connect(
+            lambda v: (setattr(modules.globals, "pixel_boost", v), save_switch_states())
+        )
+        grid.addWidget(self.sw_pixel_boost, 4, 0, 1, 2)
         grid.setColumnStretch(1, 1)
         self._update_swap_hint()
         return card
