@@ -374,6 +374,10 @@ python run.py --execution-provider openvino
 -   Select a source face image.
 -   Click "Live".
 -   Wait for the preview to appear (10-30 seconds).
+-   On Windows, "Camera settings..." in the Camera card sets exposure, gain,
+    gamma, white balance and so on, and saves them as named presets for
+    different light. The preset picked last is applied again whenever Live
+    opens that camera (some drivers reset settings when a stream opens).
 -   To use it in a call or stream (Zoom, Discord, Teams, OBS, a browser), turn on
     "Virtual camera" in the Camera card and pick "OBS Virtual Camera" as the
     camera in that app. It needs OBS Studio installed, which adds that device;

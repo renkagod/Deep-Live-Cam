@@ -1097,6 +1097,18 @@ class MainWindow(QMainWindow):
         )
         grid.addWidget(self.sw_virtual_camera, 5, 0, 1, 3)
 
+        # Row 6: driver settings and presets (DirectShow, Windows only)
+        if platform.system() == "Windows":
+            self.btn_camera_settings = QPushButton(_("Camera settings..."))
+            self.btn_camera_settings.setObjectName("secondary")
+            self.btn_camera_settings.setEnabled(cam_ok)
+            self.btn_camera_settings.setToolTip(_(
+                "Exposure, gain, brightness, gamma, white balance... of the "
+                "selected camera, with presets for different light. Works "
+                "while Live is running."))
+            self.btn_camera_settings.clicked.connect(self._on_camera_settings)
+            grid.addWidget(self.btn_camera_settings, 6, 0, 1, 3)
+
         grid.setColumnStretch(1, 1)
         return card
 
@@ -1331,6 +1343,17 @@ class MainWindow(QMainWindow):
             _PREVIEW.init_for_target()
             _PREVIEW.refresh_frame(0)
             _PREVIEW.show()
+
+    def _on_camera_settings(self) -> None:
+        idx = self.cb_camera.currentIndex()
+        if idx < 0 or idx >= len(self._camera_indices):
+            return
+        try:
+            from modules.camera_dialog import CameraSettingsDialog
+            CameraSettingsDialog(self, self._camera_indices[idx], _).exec()
+        except Exception as e:
+            update_status(_("Camera settings are not available for this camera."))
+            print(f"[camera] settings: {e}")
 
     def _on_live(self) -> None:
         idx = self.cb_camera.currentIndex()
@@ -1690,6 +1713,17 @@ class WebcamPreviewWindow(QWidget):
             update_status("Failed to start camera")
             QTimer.singleShot(0, self.close)
             return
+
+        # Some drivers reset part of their settings whenever a stream opens:
+        # put the camera's last picked preset back.
+        if platform.system() == "Windows":
+            try:
+                from modules.camera_controls import apply_active_preset
+                preset = apply_active_preset(camera_index)
+                if preset:
+                    print(f"[webcam] camera preset applied: {preset}")
+            except Exception as e:
+                print(f"[webcam] camera preset not applied: {e}")
 
         camera_fps = self._cap.actual_fps
         print(
