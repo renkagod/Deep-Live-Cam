@@ -210,7 +210,7 @@ class SourceReloadTest(unittest.TestCase):
                     modules.globals, map_faces=False, many_faces=False,
                     mouth_mask=False, source_path="A", live_async_swap=async_enabled,
                 ), patch.object(ui, "imread_unicode", lambda *_a, **_kw: _frame()), \
-                     patch.object(ui, "get_one_face", load_source), \
+                     patch.object(ui, "get_source_face", load_source), \
                      patch.object(ui, "get_frame_processors_modules", lambda *_: [_Swapper]), \
                      patch.object(ui, "detect_one_face_fast", lambda *_: object()):
                     worker = ui._ProcessingWorker(capture_q, processed_q, stop, 10.0)
@@ -271,7 +271,7 @@ class SourceReloadTest(unittest.TestCase):
             return False
 
         with patch.object(ui, "imread_unicode", fake_imread), \
-             patch.object(ui, "get_one_face", lambda *_: object()), \
+             patch.object(ui, "get_source_face", lambda *_: object()), \
              patch.object(ui, "get_frame_processors_modules", lambda *_: []), \
              patch.object(ui, "detect_one_face_fast", lambda *_: None), \
              patch.object(ui, "detect_many_faces_fast", lambda *_: None), \
@@ -409,7 +409,7 @@ class AsyncSwapWorkerTest(unittest.TestCase):
             time.sleep(after)
 
         with patch.object(ui, "imread_unicode", lambda *_a, **_kw: _frame()), \
-             patch.object(ui, "get_one_face", lambda *_: object()), \
+             patch.object(ui, "get_source_face", lambda *_: object()), \
              patch.object(ui, "get_frame_processors_modules", lambda *_: [_Swapper]), \
              patch.object(ui, "detect_one_face_fast", lambda *_: next(detections)), \
              patch.object(ui, "update_status", lambda *_: None), \
@@ -481,7 +481,7 @@ class AsyncSwapWorkerTest(unittest.TestCase):
             processed_q.get(timeout=5)
 
         with patch.object(ui, "imread_unicode", lambda *_a, **_kw: _frame()), \
-             patch.object(ui, "get_one_face", lambda *_: object()), \
+             patch.object(ui, "get_source_face", lambda *_: object()), \
              patch.object(ui, "get_frame_processors_modules", lambda *_: [_Swapper]), \
              patch.object(ui, "detect_one_face_fast", lambda *_: next(detections)), \
              patch.object(ui, "update_status", lambda *_: None):

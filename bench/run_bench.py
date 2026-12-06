@@ -41,6 +41,7 @@ import numpy as np
 import psutil
 
 import modules.globals as G
+from modules.processors.frame.facefusion_swapper import MODELS as FACEFUSION_MODELS
 
 ENHANCERS = {
     "gfpgan": ("face_enhancer", "face_enhancer"),
@@ -333,6 +334,10 @@ def configure_globals(args) -> None:
     G.opacity = args.opacity
     G.det_size = args.det_size
     G.swap_model = args.swap_model
+    G.identity_weight = args.identity_weight
+    if args.trt_fp32:
+        from modules.processors.frame import face_swapper as fs
+        fs.FP32_MODELS.add(args.swap_model)
     G.swap_mask = args.swap_mask
     G.colour_match = args.colour_match == "on"
     G.pixel_boost = args.pixel_boost
@@ -564,7 +569,10 @@ def main() -> None:
     p.add_argument("--sharpness", type=float, default=0.0)
     p.add_argument("--opacity", type=float, default=1.0)
     p.add_argument("--swap-model", default="inswapper_128",
-                   choices=["inswapper_128", "hyperswap_1a_256", "hyperswap_1b_256", "hyperswap_1c_256"])
+                   choices=["inswapper_128", *FACEFUSION_MODELS])
+    p.add_argument("--identity-weight", type=float, default=0.5,
+                   help="FaceFusion swapper weight: 0.5 off (the app defaults to 0.75), 1.0 pushes the swap furthest from the face in the frame")
+    p.add_argument("--trt-fp32", action="store_true", help="build the swap model's TensorRT engine in fp32")
     p.add_argument("--swap-mask", default="ellipse", choices=["ellipse", "model", "both"],
                    help="paste mask for HyperSwap: ellipse, the model's own mask, or both")
     p.add_argument("--pixel-boost", action="store_true", help="HyperSwap at 512 px as 4 interleaved 256 px swaps")
@@ -602,9 +610,15 @@ def main() -> None:
     swapper = pipe.fs.get_face_swapper()
     if swapper is None:
         sys.exit("face swapper failed to load")
-    if getattr(swapper, "_graph", None) is not None:
-        # HyperSwap on a CUDA graph runs through its io binding, not session.run
-        swapper._graph.run = timer.wrap("swap_model", swapper._graph.run)
+    if args.swap_model in FACEFUSION_MODELS and getattr(swapper, "name", None) != args.swap_model:
+        # get_face_swapper falls back to inswapper_128 when a model fails to
+        # load: results under this label would measure the wrong model.
+        sys.exit(f"{args.swap_model} failed to load (got {getattr(swapper, 'name', 'inswapper_128')})")
+    if hasattr(swapper, "run_model"):
+        # FaceFusion models may run through a CUDA graph io binding, not session.run
+        swapper.run_model = timer.wrap("swap_model", swapper.run_model)
+        if args.pixel_boost:
+            swapper.prepare_boost(2, wait=True)
     else:
         swapper.session = TimedSession(swapper.session, timer, "swap_model")
     load_s = time.perf_counter() - t0
@@ -614,6 +628,7 @@ def main() -> None:
     source_face = get_one_face(src_img) if src_img is not None else None
     if source_face is None:
         sys.exit(f"no face found in {args.source}")
+    source_face.source_image = src_img  # UniFace and BlendSwap take the photo itself
     indep = None
     if not args.skip_quality and IndependentId.PATH.exists():
         ind = IndependentId()
@@ -645,6 +660,8 @@ def main() -> None:
                 "swap_mask": args.swap_mask,
                 "colour_match": args.colour_match,
                 "pixel_boost": args.pixel_boost,
+                "trt_fp32": args.trt_fp32,
+                "identity_weight": args.identity_weight,
                 "det_size": args.det_size,
                 "det_interval": pipe.det_interval,
                 "smooth": args.smooth,

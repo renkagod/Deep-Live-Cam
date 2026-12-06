@@ -11,7 +11,7 @@ import modules.processors.frame.core
 from insightface.utils import face_align
 from modules import imread_unicode, imwrite_unicode
 from modules.core import update_status
-from modules.face_analyser import get_one_face, get_many_faces, default_source_face
+from modules.face_analyser import get_one_face, get_many_faces, default_source_face, ensure_embedding, get_source_face
 from modules.typing import Face, Frame
 from modules.utilities import (
     is_image,
@@ -20,7 +20,9 @@ from modules.utilities import (
 from modules.cluster_analysis import find_closest_centroid
 from modules.gpu_processing import gpu_gaussian_blur, gpu_sharpen, gpu_add_weighted, gpu_resize
 from modules.platform_info import OPENVINO_PROVIDER_CONFIG, tensorrt_provider_config
-from modules.processors.frame.hyperswap import MODELS as HYPERSWAP_MODELS, HyperSwap
+from modules.processors.frame.facefusion_swapper import (
+    MODELS as FACEFUSION_MODELS, FaceFusionSwapper, fp16_safe_model_path, needed_files,
+)
 import os
 from collections import deque
 import time
@@ -186,6 +188,16 @@ FRAME_SKIP_COUNTER = 0
 ADAPTIVE_QUALITY = True
 # --- END: Mac M1-M5 Optimizations ---
 
+# Models whose TensorRT engine is built in fp32: in fp16 their swap loses
+# the source face (identity of the swapped crop, CUDA -> TensorRT fp16:
+# AlphaFace 0.86 -> 0.40, SimSwap 256 0.65 -> 0.30, SimSwap 512 0.56 -> 0.00,
+# UniFace 0.45 -> 0.02, ReSwapper 0.54 -> 0.51), like inswapper_128.
+FP32_MODELS: set = {"simswap_256", "simswap_unofficial_512", "uniface_256", "reswapper_256"}
+# Models run on TensorRT fp16 from a patched copy whose variances stay in
+# the fp16 range (facefusion_swapper.fp16_safe_model_path): AlphaFace keeps
+# its fp32 identity (0.86) at 18 ms per face instead of 56 ms in fp32.
+FP16_SAFE_MODELS: set = {"alphaface_256"}
+
 abs_dir = os.path.dirname(os.path.abspath(__file__))
 models_dir = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(abs_dir))), "models"
@@ -239,21 +251,34 @@ def get_face_swapper() -> Any:
     with THREAD_LOCK:
         if FACE_SWAPPER is None:
             name = getattr(modules.globals, "swap_model", "inswapper_128")
-            if name in HYPERSWAP_MODELS:
+            if name in FACEFUSION_MODELS:
+                missing = [f for f in needed_files(name) if not os.path.exists(os.path.join(models_dir, f))]
+                if missing:
+                    from modules.model_downloader import ensure_model, expected_size
+                    for f in list(missing):
+                        mb = (expected_size(f) or 0) // (1024 * 1024)
+                        update_status(f"Downloading {f} ({mb} MB)...", NAME)
+                        if ensure_model(f) is not None:
+                            missing.remove(f)
                 path = os.path.join(models_dir, f"{name}.onnx")
-                if os.path.exists(path):
+                if not missing:
                     update_status(f"Loading face swapper model from: {path}", NAME)
                     if "TensorrtExecutionProvider" in modules.globals.execution_providers:
                         update_status("TensorRT: the first load of a model builds its "
                                       "engine, about 3 minutes; later loads take seconds.", NAME)
                     try:
-                        FACE_SWAPPER = HyperSwap(path, _swap_providers())
+                        fp16 = name not in FP32_MODELS
+                        if fp16 and name in FP16_SAFE_MODELS and \
+                                "TensorrtExecutionProvider" in modules.globals.execution_providers:
+                            path = fp16_safe_model_path(path)
+                        FACE_SWAPPER = FaceFusionSwapper(path, _swap_providers(fp16=fp16), name)
                         update_status("Face swapper model loaded successfully.", NAME)
                         return FACE_SWAPPER
                     except Exception as e:
                         update_status(f"Error loading {name}: {e}, using inswapper_128", NAME)
                 else:
-                    update_status(f"{name}.onnx not found in {models_dir}, using inswapper_128", NAME)
+                    update_status(f"Could not download {', '.join(missing)} into {models_dir}, "
+                                  "using inswapper_128", NAME)
             # Prefer FP16 on GPUs with Tensor Cores (Turing+) — half the
             # memory bandwidth, faster inference.  Fall back to FP32 for
             # older GPUs (e.g. GTX 16xx) where FP16 can produce NaN.
@@ -345,9 +370,9 @@ def _swap_providers(fp16: bool = True) -> List[Any]:
 
 
 def _align_target(face_swapper: Any, frame: Frame, kps: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Aligned crop for the loaded model: HyperSwap and inswapper use
-    different templates."""
-    if isinstance(face_swapper, HyperSwap):
+    """Aligned crop for the loaded model: FaceFusion models and inswapper
+    use different templates."""
+    if isinstance(face_swapper, FaceFusionSwapper):
         return face_swapper.align(frame, kps)
     return face_align.norm_crop2(frame, kps, face_swapper.input_size[0])
 
@@ -500,7 +525,7 @@ def _cuda_graph_swap_inference(blob: np.ndarray, latent: np.ndarray) -> np.ndarr
 
 def _paste_alpha(size: int, model_mask: Optional[np.ndarray]) -> np.ndarray:
     """uint8 alpha in aligned space: the feathered ellipse, the swap model's
-    own face mask (HyperSwap), or both (globals.swap_mask)."""
+    own face mask (HyperSwap, HiFiFace), or both (globals.swap_mask)."""
     alpha = _get_soft_alpha(size)
     if model_mask is None:
         return alpha
@@ -525,7 +550,7 @@ def _match_colour(fake: np.ndarray, orig: np.ndarray, alpha: np.ndarray) -> np.n
 
     Bench (1B, both masks): colour shift |dab| 1.2-2.4 -> 0.15-0.18, brightness
     shift about halved, flicker -3-5%. Only low frequencies change, so the
-    model's own detail stays; computed on a 64 px grid (~0.5 ms).
+    model's own detail stays; computed on a 64 px grid.
     """
     g = _COLOUR_GRID
     w = cv2.resize(alpha, (g, g), interpolation=cv2.INTER_AREA).astype(np.float32) * (1.0 / 255.0)
@@ -536,9 +561,13 @@ def _match_colour(fake: np.ndarray, orig: np.ndarray, alpha: np.ndarray) -> np.n
     wb = cv2.GaussianBlur(w, (0, 0), sigma)[..., None] + 1e-4
     w3 = w[..., None]
     diff = (cv2.GaussianBlur(o * w3, (0, 0), sigma) - cv2.GaussianBlur(f * w3, (0, 0), sigma)) / wb
-    size = fake.shape[0]
-    diff = cv2.resize(diff, (size, size), interpolation=cv2.INTER_LINEAR)
-    return np.clip(fake.astype(np.float32) + diff, 0, 255).astype(np.uint8)
+    # Upsampled and added as two uint8 halves (positive and negative part):
+    # linear interpolation of each half sums to that of the whole, and uint8
+    # SIMD ops skip a float copy of the crop (512 px: 4.2 -> ~1 ms).
+    size = (fake.shape[1], fake.shape[0])
+    up = cv2.resize(np.clip(diff, 0, 255).astype(np.uint8), size, interpolation=cv2.INTER_LINEAR)
+    down = cv2.resize(np.clip(-diff, 0, 255).astype(np.uint8), size, interpolation=cv2.INTER_LINEAR)
+    return cv2.subtract(cv2.add(fake, up), down)
 
 
 def _fast_paste_back(target_img: Frame, bgr_fake: np.ndarray, aimg: np.ndarray, M: np.ndarray,
@@ -630,9 +659,12 @@ def swap_face(source_face: Face, target_face: Face, temp_frame: Frame) -> Frame:
 
         # Use paste_back=False and our optimized paste-back
         def run():
-            if isinstance(face_swapper, HyperSwap):
+            if isinstance(face_swapper, FaceFusionSwapper):
                 boost = 2 if getattr(modules.globals, "pixel_boost", False) else 1
-                return face_swapper.swap(frame, target_face, source_face, boost)
+                weight = float(getattr(modules.globals, "identity_weight", 0.5))
+                if abs(weight - 0.5) > 1e-6:
+                    ensure_embedding(frame, target_face)
+                return face_swapper.swap(frame, target_face, source_face, boost, weight)
             return (*face_swapper.get(frame, target_face, source_face, paste_back=False), None)
 
         if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):
@@ -885,12 +917,12 @@ def _put_latest(jobs: queue.Queue, job: Any) -> None:
 def _swap_aligned_face(face_swapper: Any, source_face: Face, aimg: np.ndarray
                        ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
     """Run the swap model on an already aligned crop, as INSwapper.get() does.
-    Returns the swapped crop and the model's face mask (HyperSwap only).
+    Returns the swapped crop and the model's face mask (None if it has none).
 
     Mirrors insightface 0.7.3's aligned-face path (blob, emap projection,
     session.run); keep this in step if the pinned insightface version changes.
     """
-    if isinstance(face_swapper, HyperSwap):
+    if isinstance(face_swapper, FaceFusionSwapper):
         if any("DmlExecutionProvider" in p for p in modules.globals.execution_providers):
             with modules.globals.dml_lock:
                 return face_swapper.swap_aligned(aimg, source_face)
@@ -1238,7 +1270,7 @@ def process_frames(
                     # Specific error for file reading failure
                     update_status(f"Error reading source image file {source_path}. Please check the path and file integrity.", NAME)
                 else:
-                    source_face = get_one_face(source_img)
+                    source_face = get_source_face(source_img)
                     if source_face is None:
                         # Specific message for no face detected after successful read
                         update_status(f"Warning: Successfully read source image {source_path}, but no face was detected. Swaps will be skipped.", NAME)
@@ -1364,7 +1396,7 @@ def process_image(source_path: str, target_path: str, output_path: str) -> None:
                 if source_img is None:
                     update_status(f"Error: Could not read source image: {source_path}", NAME)
                     return
-                source_face = get_one_face(source_img)
+                source_face = get_source_face(source_img)
                 if not source_face:
                     update_status(f"Error: No face found in source image: {source_path}", NAME)
                     return

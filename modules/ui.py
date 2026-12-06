@@ -65,6 +65,7 @@ from modules.face_analyser import (
     detect_one_face_fast,
     ensure_landmarks,
     get_one_face,
+    get_source_face,
     get_unique_faces_from_target_image,
     get_unique_faces_from_target_video,
     has_valid_map,
@@ -99,9 +100,17 @@ ROOT_WIDTH = 640
 # wrong with it.
 SWAP_MODELS = [
     ("hyperswap_1a_256", ("HyperSwap 1A (default)",
-        "Holds the source face best of the HyperSwap models, cleanest "
-        "forehead, least flicker in room light and in the dark. Its lips come "
-        "out pinker in monitor light; colour matching evens that out.")),
+        "Fastest and steadiest: about 110 fps in Live with TensorRT, least "
+        "flicker. Keeps more of your own face than AlphaFace or Ghost, above "
+        "all in the dark.")),
+    ("alphaface_256", ("AlphaFace (most like the photo)",
+        "The closest to the source photo, also in the dark, with no "
+        "blotches. About 43 fps in Live with TensorRT on an RTX 4070, 14 on "
+        "CUDA alone; the first TensorRT load takes about 2 minutes.")),
+    ("ghost_1_256", ("Ghost 1",
+        "Closer to the photo than HyperSwap and as fast (about 110 fps), but "
+        "it brings the photo's hairline onto your forehead and makes the face "
+        "a little brighter than the room.")),
     ("hyperswap_1b_256", ("HyperSwap 1B",
         "Natural colour even without colour matching, but with some source "
         "photos it keeps your own face in part of the frames (a quarter of "
@@ -394,6 +403,7 @@ def save_switch_states():
         "swap_mask": modules.globals.swap_mask,
         "colour_match": modules.globals.colour_match,
         "pixel_boost": modules.globals.pixel_boost,
+        "identity_weight": modules.globals.identity_weight,
     }
     try:
         with open("switch_states.json", "w") as f:
@@ -448,6 +458,9 @@ def load_switch_states():
             modules.globals.colour_match = state["colour_match"]
         if isinstance(state.get("pixel_boost"), bool):
             modules.globals.pixel_boost = state["pixel_boost"]
+        weight = state.get("identity_weight")
+        if isinstance(weight, (int, float)) and not isinstance(weight, bool) and 0.0 <= weight <= 1.0:
+            modules.globals.identity_weight = float(weight)
     except FileNotFoundError:
         pass
     except (OSError, json.JSONDecodeError):
@@ -540,6 +553,29 @@ def _make_image_drop(text: str, size: Tuple[int, int]) -> QLabel:
     label.setFixedSize(size[0], size[1])
     label.setText(text)
     return label
+
+
+class _WrapLabel(QLabel):
+    """Word-wrapped label that asks for the height its text needs at its
+    current width: in a grid a plain wrapped QLabel gets the height of
+    fewer lines and its last line is cut off."""
+
+    def __init__(self, text: str = "") -> None:
+        super().__init__(text)
+        self.setWordWrap(True)
+
+    def _fit(self) -> None:
+        h = self.heightForWidth(self.width())
+        if h > 0 and h != self.minimumHeight():
+            self.setMinimumHeight(h)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._fit()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
 
 
 class _Switch(QWidget):
@@ -830,25 +866,28 @@ class MainWindow(QMainWindow):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(6)
 
-        def combo(options, current, missing=()):
+        def combo(options, current, download=None):
             cb = QComboBox()
             for i, (key, (label, desc)) in enumerate(options):
                 cb.addItem(_(label), key)
                 cb.setItemData(i, _(desc), Qt.ItemDataRole.ToolTipRole)
-                if key in missing:
-                    # A model whose file isn't in models/ would silently fall
-                    # back to inswapper, so it can't be picked.
-                    cb.model().item(i).setEnabled(False)
-                    cb.setItemText(i, _(label) + " — " + _("file not found"))
+                if download and download.get(key):
+                    # Not in models/ yet: downloaded when the model loads.
+                    cb.setItemText(i, _(label) + " — " + _("download {mb} MB").format(mb=download[key]))
             cb.setCurrentIndex(max(cb.findData(current), 0))
             return cb
 
-        missing = [key for key, _o in SWAP_MODELS if key != "inswapper_128"
-                   and not os.path.exists(os.path.join(models_dir, f"{key}.onnx"))]
-        if modules.globals.swap_model in missing:
-            modules.globals.swap_model = "inswapper_128"
+        from modules.model_downloader import expected_size
+        from modules.processors.frame.facefusion_swapper import needed_files
+
+        download = {}
+        for key, _o in SWAP_MODELS:
+            if key != "inswapper_128":
+                size = sum(expected_size(f) or 0 for f in needed_files(key)
+                           if not os.path.exists(os.path.join(models_dir, f)))
+                download[key] = size // (1024 * 1024)
         grid.addWidget(QLabel(_("Swap model:")), 0, 0)
-        self.cb_swap_model = combo(SWAP_MODELS, modules.globals.swap_model, missing)
+        self.cb_swap_model = combo(SWAP_MODELS, modules.globals.swap_model, download)
         self.cb_swap_model.currentIndexChanged.connect(self._on_swap_model_change)
         grid.addWidget(self.cb_swap_model, 0, 1)
 
@@ -857,9 +896,8 @@ class MainWindow(QMainWindow):
         self.cb_swap_mask.currentIndexChanged.connect(self._on_swap_mask_change)
         grid.addWidget(self.cb_swap_mask, 1, 1)
 
-        self._swap_hint = QLabel()
+        self._swap_hint = _WrapLabel()
         self._swap_hint.setObjectName("hintLabel")
-        self._swap_hint.setWordWrap(True)
         grid.addWidget(self._swap_hint, 2, 0, 1, 2)
 
         self.sw_colour_match = _Switch(
@@ -875,15 +913,38 @@ class MainWindow(QMainWindow):
 
         self.sw_pixel_boost = _Switch(
             _("Sharper face (pixel boost)"), modules.globals.pixel_boost,
-            _("HyperSwap works on a 512 px face as four 256 px passes: a bit "
+            _("The model works on a 512 px face as four 256 px passes: a bit "
               "sharper eyes and edges, slightly less flicker. Four times the "
-              "model's work: worth it for video files; in Live about 37 fps "
-              "with TensorRT on an RTX 4070, too slow on CUDA."),
+              "model's work: worth it for video files; in Live with HyperSwap "
+              "about 44 fps with TensorRT on an RTX 4070, too slow on CUDA and "
+              "with AlphaFace (12 fps)."),
         )
         self.sw_pixel_boost.toggled.connect(
             lambda v: (setattr(modules.globals, "pixel_boost", v), save_switch_states())
         )
         grid.addWidget(self.sw_pixel_boost, 4, 0, 1, 2)
+
+        likeness = QHBoxLayout()
+        self.s_likeness = QSlider(Qt.Orientation.Horizontal)
+        self.s_likeness.setRange(0, 20)  # identity weight 0..1 in 0.05 steps
+        self.s_likeness.setValue(round(modules.globals.identity_weight * 20))
+        self.lbl_likeness = QLabel()
+        self.lbl_likeness.setMinimumWidth(36)
+        tip = _("How strongly the swap follows the source photo. 0.5 is the "
+                "model as it is; higher pushes the face further away from yours "
+                "in the frame. 0.75 (default) brings HyperSwap closer to the "
+                "photo, above all in the dark, for a bit more flicker and ~1 ms "
+                "per frame; AlphaFace and Ghost gain nothing from it. Lower keeps "
+                "more of you. Not for inswapper.")
+        self.s_likeness.setToolTip(tip)
+        self.s_likeness.valueChanged.connect(self._on_likeness_change)
+        lbl = QLabel(_("Likeness to the photo"))
+        lbl.setToolTip(tip)
+        grid.addWidget(lbl, 5, 0)
+        likeness.addWidget(self.s_likeness, 1)
+        likeness.addWidget(self.lbl_likeness)
+        grid.addLayout(likeness, 5, 1)
+        self.lbl_likeness.setText(f"{modules.globals.identity_weight:.2f}")
         grid.setColumnStretch(1, 1)
         self._update_swap_hint()
         return card
@@ -891,10 +952,11 @@ class MainWindow(QMainWindow):
     def _update_swap_hint(self) -> None:
         model = dict(SWAP_MODELS).get(self.cb_swap_model.currentData())
         mask = dict(SWAP_MASKS).get(self.cb_swap_mask.currentData())
-        lines = [_(o[1]) for o in (model, mask) if o]
-        self._swap_hint.setText("\n".join(lines))
-        self.cb_swap_model.setToolTip(lines[0] if model else "")
-        self.cb_swap_mask.setToolTip(lines[-1] if mask else "")
+        # Only the model's description under the combos (the window has no
+        # room for both); the mask's is the mask combo's tooltip.
+        self._swap_hint.setText(_(model[1]) if model else "")
+        self.cb_swap_model.setToolTip(_(model[1]) if model else "")
+        self.cb_swap_mask.setToolTip(_(mask[1]) if mask else "")
 
     def _on_swap_model_change(self, _idx: int) -> None:
         from modules.processors.frame.face_swapper import set_swap_model
@@ -904,6 +966,11 @@ class MainWindow(QMainWindow):
         save_switch_states()
         self._update_swap_hint()
         update_status(_("Loading swap model:") + f" {name}")
+
+    def _on_likeness_change(self, value: int) -> None:
+        modules.globals.identity_weight = value / 20.0
+        self.lbl_likeness.setText(f"{modules.globals.identity_weight:.2f}")
+        save_switch_states()
 
     def _on_swap_mask_change(self, _idx: int) -> None:
         modules.globals.swap_mask = self.cb_swap_mask.currentData()
@@ -1438,7 +1505,7 @@ class PreviewWindow(QWidget):
             return
         from modules.processors.frame.core import get_frame_processors_modules as _gfpm
         for fp in _gfpm(modules.globals.frame_processors):
-            temp_frame = fp.process_frame(get_one_face(source_frame), temp_frame)
+            temp_frame = fp.process_frame(get_source_face(source_frame), temp_frame)
         # Fit to current widget size while preserving aspect ratio.
         h, w = temp_frame.shape[:2]
         bound_w = min(PREVIEW_MAX_WIDTH, max(self.width(), PREVIEW_DEFAULT_WIDTH))
@@ -1550,7 +1617,7 @@ class _ProcessingWorker(QThread):
                     else:
                         last_source_path = source_path
                         reported_source_error = None
-                        source_image = get_one_face(source_frame)
+                        source_image = get_source_face(source_frame)
 
                 det_count += 1
                 if det_count % det_interval == 0:

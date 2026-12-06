@@ -26,6 +26,61 @@ MODEL_SIZES: Dict[str, int] = {
     "buffalo_l/buffalo_l/w600k_r50.onnx": 174383860,
 }
 
+# Swap models that live outside the hacksider repo: FaceFusion's own
+# releases (facefusion/facefusion-assets), VisoMaster's (visomaster/visomaster-assets)
+# and ReSwapper (somanchiu).
+_FF = "https://github.com/facefusion/facefusion-assets/releases/download/"
+_VM = "https://github.com/visomaster/visomaster-assets/releases/download/v0.1.0/"
+EXTRA_URLS: Dict[str, str] = {
+    "hyperswap_1a_256.onnx": _FF + "models-3.3.0/hyperswap_1a_256.onnx",
+    "hyperswap_1b_256.onnx": _FF + "models-3.3.0/hyperswap_1b_256.onnx",
+    "hyperswap_1c_256.onnx": _FF + "models-3.3.0/hyperswap_1c_256.onnx",
+    "alphaface_256.onnx": _FF + "models-3.9.0/alphaface_256.onnx",
+    "ghost_1_256.onnx": _FF + "models-3.0.0/ghost_1_256.onnx",
+    "ghost_2_256.onnx": _FF + "models-3.0.0/ghost_2_256.onnx",
+    "ghost_3_256.onnx": _FF + "models-3.0.0/ghost_3_256.onnx",
+    "hififace_unofficial_256.onnx": _FF + "models-3.1.0/hififace_unofficial_256.onnx",
+    "simswap_256.onnx": _FF + "models-3.0.0/simswap_256.onnx",
+    "simswap_unofficial_512.onnx": _FF + "models-3.0.0/simswap_unofficial_512.onnx",
+    "uniface_256.onnx": _FF + "models-3.0.0/uniface_256.onnx",
+    "blendswap_256.onnx": _FF + "models-3.0.0/blendswap_256.onnx",
+    "crossface_ghost.onnx": _FF + "models-3.4.0/crossface_ghost.onnx",
+    "crossface_hififace.onnx": _FF + "models-3.4.0/crossface_hififace.onnx",
+    "crossface_simswap.onnx": _FF + "models-3.4.0/crossface_simswap.onnx",
+    "reswapper_256.onnx": "https://huggingface.co/somanchiu/reswapper/resolve/main/"
+                          "reswapper_256-1567500_originalInswapperClassCompatible.onnx",
+    "instyleswapper_256_a.onnx": _VM + "InStyleSwapper256_Version_A.fp16.onnx",
+    "instyleswapper_256_b.onnx": _VM + "InStyleSwapper256_Version_B.fp16.onnx",
+    "instyleswapper_256_c.onnx": _VM + "InStyleSwapper256_Version_C.fp16.onnx",
+    "cscs_256.onnx": _VM + "cscs_256.onnx",
+    "cscs_arcface_model.onnx": _VM + "cscs_arcface_model.onnx",
+    "cscs_id_adapter.onnx": _VM + "cscs_id_adapter.onnx",
+}
+MODEL_SIZES.update({
+    "hyperswap_1a_256.onnx": 402742682,
+    "hyperswap_1b_256.onnx": 402742682,
+    "hyperswap_1c_256.onnx": 402742682,
+    "alphaface_256.onnx": 555624110,
+    "ghost_1_256.onnx": 514902950,
+    "ghost_2_256.onnx": 738727769,
+    "ghost_3_256.onnx": 855514631,
+    "hififace_unofficial_256.onnx": 203784742,
+    "simswap_256.onnx": 220368724,
+    "simswap_unofficial_512.onnx": 239249034,
+    "uniface_256.onnx": 406964143,
+    "blendswap_256.onnx": 1661432957,
+    "crossface_ghost.onnx": 22083800,
+    "crossface_hififace.onnx": 22083800,
+    "crossface_simswap.onnx": 22083800,
+    "reswapper_256.onnx": 554298280,
+    "instyleswapper_256_a.onnx": 277295431,
+    "instyleswapper_256_b.onnx": 277295431,
+    "instyleswapper_256_c.onnx": 277295431,
+    "cscs_256.onnx": 738639216,
+    "cscs_arcface_model.onnx": 261029411,
+    "cscs_id_adapter.onnx": 262080575,
+})
+
 _LOCKS: Dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
@@ -50,7 +105,8 @@ def _lock_for(key: str) -> threading.Lock:
 
 
 def resolve_url(name: str) -> str:
-    return HF_RESOLVE_BASE + name.replace(os.sep, "/")
+    name = name.replace(os.sep, "/")
+    return EXTRA_URLS.get(name) or HF_RESOLVE_BASE + name
 
 
 def local_path(name: str, dest_dir: Optional[str] = None) -> str:

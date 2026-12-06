@@ -48,7 +48,8 @@ live_async_swap: bool = False    # Run the swap model off the live loop (see Asy
 live_smoothing: bool = True      # One Euro filter on the face keypoints in Live (KeypointSmoother)
 virtual_camera: bool = False     # Send Live frames to a virtual camera (modules/virtual_camera.py)
 recent_sources: list = []        # Recent source photos, newest first (modules/face_library.py)
-pixel_boost: bool = False        # HyperSwap at 512 px as 4 interleaved 256 px swaps (HyperSwap.swap)
+pixel_boost: bool = False        # FaceFusion model at twice its size as 4 interleaved swaps (FaceFusionSwapper.swap)
+identity_weight: float = 0.75    # FaceFusion swapper weight: >0.5 pushes the swap away from the face in the frame (FaceFusionSwapper.balanced_source); 0.75 lifts HyperSwap 1A in the dark
 
 # System Configuration
 max_memory: int | None = None        # Memory limit in GB? (Needs clarification)
@@ -62,8 +63,8 @@ fp_ui: Dict[str, bool] = {"face_enhancer": False, "face_enhancer_gpen256": False
 
 # Face Swapper Specific Options
 face_swapper_enabled: bool = True # General toggle for the swapper processor
-# hyperswap_1a_256 / 1b / 1c (FaceFusion, 256 px) or inswapper_128; a missing
-# HyperSwap file falls back to inswapper_128.
+# a FaceFusion model (facefusion_swapper.MODELS) or inswapper_128; a missing
+# model file is downloaded on load, inswapper_128 if that fails.
 swap_model: str = "hyperswap_1a_256"
 swap_mask: str = "both"           # paste mask: ellipse, model (HyperSwap's own mask) or both
 colour_match: bool = True        # give the swapped face the frame's colour and lighting (_match_colour)

@@ -386,6 +386,43 @@ python run.py --execution-provider openvino
     stay as thumbnails under the images: click one, or press 1-9 in the Live
     preview (Alt+1-9 in the main window), to switch to it.
 
+**3. Swap models**
+
+The swap model is picked in the "Face swap" card. Apart from inswapper, the
+models come from FaceFusion's releases; a model that isn't in the `models`
+folder yet is downloaded the first time it loads, its size is shown next to
+its name.
+
+Measured with `bench/run_bench.py` on three 720p webcam clips (bright room,
+monitor light at night, dark room), RTX 4070, TensorRT, the whole Live
+pipeline. Likeness is the cosine similarity of the swapped face to the
+source photo by a recognizer the models don't use (glintr100), higher is
+closer; "worst 10%" is the 10th percentile in the dark clip.
+
+| Model | Live fps | Likeness bright / monitor / dark | Worst 10%, dark |
+|---|---|---|---|
+| HyperSwap 1A, likeness 0.75 (default) | 96-98 | 0.72 / 0.71 / 0.70 | 0.66 |
+| HyperSwap 1A, likeness 0.5 | 109-114 | 0.71 / 0.70 / 0.66 | 0.52 |
+| AlphaFace | 42-44 | 0.79 / 0.77 / 0.71 | 0.57 |
+| Ghost 1 | 112-118 | 0.76 / 0.73 / 0.78 | 0.76 |
+| HyperSwap 1A + pixel boost | 44-46 | 0.71 / 0.69 / 0.64 | 0.47 |
+
+HyperSwap 1A flickers least. AlphaFace looks the most like the photo on
+video, with no blotches in the dark. Ghost 1 is as fast as HyperSwap but
+brings the photo's hairline onto the forehead. The flicker metric is left
+out of the table: it counts every change the swap makes, so a model that
+changes the face more scores worse even when it is steady on video.
+
+AlphaFace's export overflows half precision, so on TensorRT it runs from a
+patched copy (`alphaface_256_f16safe.onnx`, written next to it on the first
+load) that computes the same thing within the fp16 range: 18 ms per face
+instead of 56 ms in fp32, at the same likeness. The other FaceFusion
+swappers (Ghost 2/3, HiFiFace, SimSwap, UniFace, BlendSwap), VisoMaster's
+InStyleSwapper and CSCS, and ReSwapper can be tried with
+`bench/run_bench.py --swap-model`; none of them beat the three above on
+likeness and speed together, and CSCS and Ghost 2 leave noise blotches on
+the face in the dark.
+
 ## Download all models in this huggingface link
 - [**Download models here**](https://huggingface.co/hacksider/deep-live-cam/tree/main)
 

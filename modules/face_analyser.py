@@ -201,6 +201,16 @@ def _analyse_faces(frame: Frame) -> list:
     return faces
 
 
+def get_source_face(image: Frame) -> Any:
+    """The face to swap in, from the source photo: get_one_face, with the
+    photo itself kept on the face (UniFace and BlendSwap take an aligned
+    crop of it, not just the embedding)."""
+    face = get_one_face(image)
+    if face is not None:
+        face.source_image = image
+    return face
+
+
 def get_one_face(frame: Frame, faces: Any = None) -> Any:
     if faces is None:
         if _is_dml():
@@ -324,6 +334,20 @@ def detect_many_faces_fast(frame: Frame) -> Any:
         return None
     return [Face(bbox=bboxes[i, :4], kps=kpss[i], det_score=bboxes[i, 4])
             for i in range(bboxes.shape[0])]
+
+
+def ensure_embedding(frame: Frame, face: Any) -> None:
+    """Add the ArcFace embedding to a detection-only face (fast path) that
+    lacks it, in place; the identity weight needs the target's identity."""
+    if face is None or getattr(face, "embedding", None) is not None:
+        return
+    rec = get_face_analyser().models.get("recognition")
+    if rec is not None:
+        if _is_dml():
+            with modules.globals.dml_lock:
+                rec.get(frame, face)
+        else:
+            rec.get(frame, face)
 
 
 def ensure_landmarks(frame: Frame, faces: Any) -> None:
